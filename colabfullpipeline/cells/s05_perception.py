@@ -416,11 +416,38 @@ class VideoEmbedder:
             raise RuntimeError(f"no video encoder loadable: {self.err}")
 
     def _load_internvideo2(self):
-        from transformers import AutoModel
-        self.m = AutoModel.from_pretrained("OpenGVLab/InternVideo2-Stage2_1B-224p-f4", trust_remote_code=True, torch_dtype=torch.float16).to(self.dev).eval()
-        if not hasattr(self.m, "get_vid_feat"):
-            raise RuntimeError("no video-feature function found in the remote code")
-        self.fn = "internvideo2"
+        """InternVideo2-Stage2 1B, vision tower + projection only (the text side is not needed for embeddings).
+        The Hub repo holds only a raw checkpoint (no transformers code), so the architecture comes from the official GitHub repo (cloned once):
+        InternVideo/InternVideo2/multi_modality, `pretrain_internvideo2_1b_patch14_224`, built with the settings of its demo config
+        (224 px, patch 14, 4 frames, tubelet 1). The checkpoint is GATED: accept the terms on the model page and set HF_TOKEN
+        (Colab: Secrets). Needs `einops timm`; flash-attn is NOT needed (use_flash_attn=False). Untested here: first run on GPU may need the
+        'relative import' fix from the repo's DEMO_USAGE_GUIDE (we put multi_modality on sys.path so absolute imports work)."""
+        import types
+        root = Path(os.environ.get("VAW_IV2_DIR", "/content/InternVideo" if IN_COLAB else str(Path.home() / "InternVideo")))
+        if not root.exists():
+            subprocess.run(["git", "clone", "--depth", "1", "https://github.com/OpenGVLab/InternVideo.git", str(root)], check=True)
+        mm = str(root / "InternVideo2" / "multi_modality")
+        if mm not in sys.path:
+            sys.path.insert(0, mm)
+        from models.backbones.internvideo2 import pretrain_internvideo2_1b_patch14_224
+        from huggingface_hub import hf_hub_download
+        ck = hf_hub_download("OpenGVLab/InternVideo2-Stage2_1B-224p-f4", "InternVideo2-stage2_1b-224p-f4.pt", token=os.environ.get("HF_TOKEN"))
+        def ns(d):
+            return types.SimpleNamespace(**{k: ns(v) if isinstance(v, dict) else v for k, v in d.items()})
+        ve = dict(name="pretrain_internvideo2_1b_patch14_224", img_size=224, num_frames=4, tubelet_size=1, patch_size=14, d_model=1408, clip_embed_dim=768,
+                  clip_teacher_embed_dim=3200, clip_teacher_final_dim=768, clip_norm_type="l2", clip_return_layer=6, clip_student_return_interval=1, pretrained=None,
+                  use_checkpoint=False, checkpoint_num=0, use_flash_attn=False, use_fused_rmsnorm=False, use_fused_mlp=False, clip_teacher=None,
+                  clip_input_resolution=224, clip_teacher_return_interval=1, video_mask_type="random", video_mask_ratio=0.8, image_mask_type="random",
+                  image_mask_ratio=0.5, sep_image_video_pos_embed=True, keep_temporal=False, only_mask=True)
+        enc = pretrain_internvideo2_1b_patch14_224(ns(dict(vision_encoder=ve)))
+        sd = torch.load(ck, map_location="cpu")
+        sd = sd.get("model", sd.get("module", sd)) if isinstance(sd, dict) else sd
+        ve_sd = {k[len("vision_encoder."):]: v for k, v in sd.items() if k.startswith("vision_encoder.")}
+        msg = enc.load_state_dict(ve_sd, strict=False)
+        if len(msg.missing_keys) > 20:                       # a few buffers may be missing; a mass of missing keys means the wrong key layout
+            raise RuntimeError(f"InternVideo2 weights did not match the architecture ({len(msg.missing_keys)} missing keys)")
+        w = sd["vision_proj.weight"]; proj = torch.nn.Linear(w.shape[1], w.shape[0]); proj.load_state_dict({"weight": w, "bias": sd["vision_proj.bias"]})
+        self.m = enc.to(self.dev).eval(); self.proj = proj.to(self.dev).eval(); self.fn = "internvideo2"
 
     def _load_vjepa2(self):
         from transformers import AutoModel, AutoVideoProcessor
@@ -438,7 +465,12 @@ class VideoEmbedder:
         if self.fn == "vjepa2":
             x = self.p(list(frames_rgb), return_tensors="pt").to(self.dev)
             return self.m(**x).last_hidden_state.mean(1)[0].float().cpu().numpy()
-        raise NotImplementedError("InternVideo2 path: wire get_vid_feat after reading the remote code (I4)")
+        # internvideo2: 4 evenly spaced frames, resize 224, ImageNet normalisation, [B,C,T,H,W]; pooled vision embedding -> vision_proj -> L2 norm
+        fr = list(frames_rgb); idx = np.linspace(0, len(fr) - 1, 4).round().astype(int)
+        x = np.stack([(cv2.resize(np.asarray(fr[i]), (224, 224)) / 255.0 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225] for i in idx]).astype(np.float32)
+        x = torch.from_numpy(x).permute(3, 0, 1, 2)[None].to(self.dev)
+        _, pooled, _, _ = self.m(x, None, False)
+        v = self.proj(pooled.reshape(1, -1).float()); return (v / v.norm(dim=-1, keepdim=True))[0].cpu().numpy()
 
 
 # ---------- the per-clip cache writer (resumable) ----------

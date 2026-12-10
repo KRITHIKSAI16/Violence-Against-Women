@@ -27,7 +27,10 @@ CONFIG = dict(
               scene=True, vehicle_obj=True, weapon=True, audio=True, arousal_pose=True,
               isolation_crowd=True, time_light=True, target_reaction=True, persistence_escalation=True,
               group_size=True, gender_dyad=False, face_expr=False, text_caption=False, crime_prior=False),
-  WEAPON=dict(model="yolov8s", tile=True, tile_px=320, wrist_crop=True, conf=0.25),
+  WEAPON=dict(model="yolov8s", weights=None, tile=True, tile_px=320, wrist_crop=True, conf=0.25),   # weights: path of YOUR fine-tuned gun/knife detector
+  DAIR=dict(mode="3d", depth_m_per_unit=8.0),      # Algorithm 2: "2d" ground-plane distance or "3d" (depth-corrected); metres per unit of relative depth is an assumption
+  PRESENT=dict(model="openai/clip-vit-base-patch32"),   # body-level perceived-presentation estimator (only used if BLOCKS.gender_dyad)
+  PRIOR=dict(table_csv=None, district=None, hour_bin=None),   # crime prior inputs for PRIOR_MODE="table" (deployment only)
   AUDIO=dict(model="panns_cnn14", hop_s=1.0, tags=["Screaming", "Shout", "Yell", "Gunshot", "Glass", "Crying"]),
   GENDER_DYAD=dict(conf_min=0.7, unknown_below=True),
   PRIOR_MODE="off",
@@ -91,6 +94,9 @@ def validate_config(c):
     need(L["lambda1"] == 0 or len(L["CF_TYPE"]) > 0, "lambda1 > 0 needs at least one CF_TYPE")
     need(not (c["HEAD_TYPE"] == "hazard" and not c["MONOTONE_HORIZONS"]) or True, "")
     need(c["YOLO"]["model"].startswith(_YOLO_OK), f"YOLO.model must start with one of {_YOLO_OK}")
+    need(c["DAIR"]["mode"] in ("2d", "3d") and c["DAIR"]["depth_m_per_unit"] > 0, "DAIR.mode must be 2d / 3d, depth_m_per_unit > 0")
+    need(c["PRIOR_MODE"] != "table" or c["PRIOR"]["table_csv"], "PRIOR_MODE='table' needs PRIOR.table_csv")
+    need(not c["BLOCKS"]["weapon"] or True, "")
     need(c["TRACKER"]["name"] in ("bytetrack", "botsort", "botsort_reid"), "TRACKER.name must be bytetrack / botsort / botsort_reid")
     need(0 <= c["GATE"]["tau_quantile"] <= 1, "GATE.tau_quantile in [0,1]")
     need(c["ALERT"]["K"] <= c["ALERT"]["N"], "ALERT.K must be <= ALERT.N")
