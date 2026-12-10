@@ -19,9 +19,9 @@ STYLE_KEYS = ["log_h", "log_w", "fps", "brightness", "cam_moving", "duration_s"]
 def attach_targets(rec, cfg, censor=False):
     """Fill y (S,H), mask (S,H), pre (S,) from status / T_e (spec 4.4). Sample weight = tier weight."""
     st = rec["steps"]; times = st["times"]; H = cfg["HORIZONS"]; t_end = float(times[-1]) if len(times) else 0.0
-    y, m = horizon_targets(rec.get("T_e"), t_end, np.concatenate([[0.0], times[:-1]]) if len(times) else times, H, rec["status"])   # decision at the START of each step window
+    y, m = horizon_targets(rec.get("T_e"), t_end, times, H, rec["status"])      # decision time = the END of the step (its features use frames up to then); the step that contains the onset is masked
     if censor:
-        m = censor_tail(y, m, np.concatenate([[0.0], times[:-1]]), H, t_end)
+        m = censor_tail(y, m, times, H, t_end)
     rec.update(y=y.astype(np.float32), mask=m.astype(np.float32), pre=pre_window(rec.get("T_e"), times, max(H)).astype(np.float32), t_end=t_end)
     return rec
 
@@ -83,7 +83,7 @@ def synth_records(n_pos, n_neg, cfg, seed=0, style_leak=0.0, decoy=0.3, signal=1
         row["height"] = int(np.round(480 * np.exp(-0.7 * lean + 0.08 * rng.randn())))
         so = int(rng.randint(ramp_steps + 2, S - 4)) if pos else None
         steps = synth_steps(rng, S, so, cfg, ramp_steps, signal, decoy=(not pos and rng.rand() < decoy), style=sty, audio=(ds == "A"))
-        T_e = float(steps["times"][so - 1]) if pos else None                                             # onset at the START of step `so` -> the decision before it still sees the ramp
+        T_e = float(steps["times"][so - 1]) if pos else None                                             # onset = end of step so-1: the ramp (20 steps) ends here
         rec = dict(clip_id=f"{'P' if pos else 'N'}{idx:04d}", dataset=ds, klass="violent" if pos else "normal", category="Syn" if pos else "Normal", split="train", dup_group=f"g{idx}",
                    style=style_vector(row, sty, S, cfg["STEP_S"]), steps=steps, status=STATUS_ONSET if pos else STATUS_NEG, T_e=T_e, tier="A", weight=1.0, n_steps=S)
         recs.append(attach_targets(rec, cfg))
@@ -98,7 +98,7 @@ def _selftest_s6c():
     cfg = CONFIG; recs = synth_records(20, 20, cfg, seed=1, style_leak=0.0)
     r = recs[0]; S = r["n_steps"]; assert r["y"].shape == (S, 3) and r["mask"].shape == (S, 3) and r["steps"]["edges"].shape[0] == S
     # horizon labels agree with the onset time: positive exactly in (t, t+h], masked from the onset on
-    t0 = np.concatenate([[0.0], r["steps"]["times"][:-1]]); Te = r["T_e"]
+    t0 = r["steps"]["times"]; Te = r["T_e"]
     for hi, h in enumerate(cfg["HORIZONS"]):
         want = ((t0 < Te) & (Te <= t0 + h + 1e-9)).astype(float); assert (r["y"][:, hi] == want).all() and ((r["mask"][:, hi] == 1) == (t0 < Te)).all()
     assert recs[-1]["mask"].all() and recs[-1]["y"].sum() == 0 and r["pre"].sum() > 0 and recs[-1]["pre"].sum() == 0
