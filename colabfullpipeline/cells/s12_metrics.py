@@ -137,6 +137,15 @@ def fit_temperature(logit, y):
     return float(np.exp(minimize_scalar(nll, bounds=(-3, 3), method="bounded").x))
 
 
+def fit_platt(logit, y):
+    """Slope and bias (a, b) of sigmoid(a * logit + b) by maximum likelihood on validation data: temperature scaling plus a prior-shift correction. Needed because the task
+    loss balances positives and negatives, which pushes every horizon head toward ~0.5 on quiet steps; a pure temperature cannot move that base rate."""
+    logit, y = np.asarray(logit, float), np.asarray(y, float)
+    from scipy.optimize import minimize
+    nll = lambda w: float(np.mean(np.logaddexp(0, -(2 * y - 1) * (w[0] * logit + w[1]))) + 1e-4 * (w[0] - 1) ** 2)
+    r = minimize(nll, x0=[1.0, 0.0], method="L-BFGS-B", bounds=[(0.05, 5.0), (-8.0, 8.0)]); return float(r.x[0]), float(r.x[1])
+
+
 def calibrate(Lg_val, recs_val, Lg_test, cfg):
     """Per-horizon calibrator fitted on validation logits, applied to test logits -> probabilities {clip_id: (S,H)}. Monotone across horizons is restored with a running max
     (separate temperatures per horizon could otherwise break R2 <= R5 <= R10)."""
@@ -145,6 +154,8 @@ def calibrate(Lg_val, recs_val, Lg_test, cfg):
         y = np.concatenate([r["y"][r["mask"][:, hi] > 0, hi] for r in recs_val]); lg = np.concatenate([Lg_val[r["clip_id"]][r["mask"][:, hi] > 0, hi] for r in recs_val])
         if kind == "temperature":
             T = fit_temperature(lg, y) if len(set(y)) > 1 else 1.0; fits.append(lambda x, T=T: 1 / (1 + np.exp(-x / T)))
+        elif kind == "platt":
+            a, b = fit_platt(lg, y) if len(set(y)) > 1 else (1.0, 0.0); fits.append(lambda x, a=a, b=b: 1 / (1 + np.exp(-(a * x + b))))
         elif kind == "isotonic" and len(set(y)) > 1:
             ir = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=1).fit(1 / (1 + np.exp(-lg)), y); fits.append(lambda x, ir=ir: ir.predict(1 / (1 + np.exp(-x))))
         else:
@@ -276,6 +287,9 @@ def _selftest_s12():
     lg = np.log(p_true / (1 - p_true)) * 3.0; p_over = 1 / (1 + np.exp(-lg)); e_over = ece(p_over, y)[0]; T = fit_temperature(lg, y); assert e_over > 0.1 and abs(T - 3.0) < 0.4 and ece(1 / (1 + np.exp(-lg / T)), y)[0] < 0.03, (e_over, T)
     rv = [dict(clip_id="v", y=(y[:300].reshape(100, 3)).astype(np.float32), mask=np.ones((100, 3), np.float32))]; Lv = {"v": lg[:300].reshape(100, 3)}; c3 = copy.deepcopy(cfg); c3["EVAL"]["CALIBRATION"] = "temperature"
     cal = calibrate(Lv, rv, {"t": np.sort(np.random.RandomState(2).randn(50, 3) * 3, axis=1)}, c3)["t"]; assert (cal[:, 0] <= cal[:, 1] + 1e-12).all() and (cal[:, 1] <= cal[:, 2] + 1e-12).all() and ((cal >= 0) & (cal <= 1)).all()
+    # Platt repairs a base-rate shift that temperature cannot: logits centred on 0 (balanced training) but a true base rate of 10%
+    rng = np.random.RandomState(5); lgb = rng.randn(40000) * 2; yb = (rng.rand(40000) < 1 / (1 + np.exp(-(lgb - 2.2)))).astype(float); a_, b_ = fit_platt(lgb, yb)
+    assert abs(a_ - 1.0) < 0.15 and abs(b_ + 2.2) < 0.3 and ece(1 / (1 + np.exp(-(a_ * lgb + b_))), yb)[0] < 0.02 < ece(1 / (1 + np.exp(-lgb / fit_temperature(lgb, yb))), yb)[0], (a_, b_)
     c4 = copy.deepcopy(cfg); c4["EVAL"]["CALIBRATION"] = "isotonic"; assert calibrate(Lv, rv, {"t": np.zeros((5, 3))}, c4)["t"].shape == (5, 3)
     # gate recall
     g = {r["clip_id"]: (r["steps"]["times"] > 15) for r in pos}; assert gate_recall(recs, g) == 1.0 and gate_recall(recs, {r["clip_id"]: r["steps"]["times"] > 25 for r in pos}) == 0.0

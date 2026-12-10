@@ -47,7 +47,7 @@ CONFIG = dict(
   OPT=dict(lr=3e-4, wd=1e-2, batch=32, epochs=60, patience=10, clip=1.0),
   # alert + eval
   ALERT=dict(K=2, N=3, cooldown_s=10, FA_PER_HOUR_BUDGET=1.0),
-  EVAL=dict(LT_GRID=list(range(0, 11)), L_MAX=10, BOOTSTRAP=2000, CALIBRATION="temperature"),
+  EVAL=dict(LT_GRID=list(range(0, 11)), L_MAX=10, BOOTSTRAP=2000, CALIBRATION="platt"),   # "temperature" = spec default; "platt" adds a bias that repairs the base-rate shift of balanced training
   # hpo
   HPO=dict(on=False, trials=100, study="vaw_hpo", storage="sqlite:///VAW_full/hpo.db"),
 )
@@ -104,7 +104,7 @@ def validate_config(c):
     need(0 <= c["GATE"]["tau_quantile"] <= 1, "GATE.tau_quantile in [0,1]")
     need(c["ALERT"]["K"] <= c["ALERT"]["N"], "ALERT.K must be <= ALERT.N")
     need(c["EVAL"]["L_MAX"] <= max(c["EVAL"]["LT_GRID"]) and min(c["EVAL"]["LT_GRID"]) == 0, "LT_GRID must start at 0 and reach L_MAX")
-    need(c["EVAL"]["CALIBRATION"] in ("temperature", "isotonic", "none"), "CALIBRATION must be temperature / isotonic / none")
+    need(c["EVAL"]["CALIBRATION"] in ("temperature", "platt", "isotonic", "none"), "CALIBRATION must be temperature / platt / isotonic / none")
     need(c["OPT"]["batch"] >= 1 and c["OPT"]["epochs"] >= 1 and c["OPT"]["lr"] > 0, "OPT values must be positive")
     need(set(c["SEEDS"]) and all(isinstance(s, int) for s in c["SEEDS"]), "SEEDS must be ints")
     unknown = set(c["BLOCKS"]) - {"track_pose", "alg1", "ground_meters", "camera", "pose_rel", "follow", "scene", "vehicle_obj", "weapon", "audio",
