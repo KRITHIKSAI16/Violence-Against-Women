@@ -36,6 +36,7 @@ CONFIG = dict(
   PRIOR_MODE="off",
   # model
   ENCODER="mlp_pool", GRAPH_DIM=128, D_MODEL=256, MODALITY_DROPOUT=0.1, TOPK_PAIRS=4, TAU_LINK=0.5,
+  GRAPH=dict(hidden=128, layers=2, dropout=0.1), MEM_LAYERS=2, MAX_TRAIN_STEPS=240,
   ATTN_TYPE="proposal", MEMORY_S=60, N_HEADS=4, TIME_ENC="sin", GAMMA_PRE=2.0,
   HEAD_TYPE="horizon", MONOTONE_HORIZONS=True,
   # loss
@@ -80,6 +81,8 @@ def validate_config(c):
     need(c["D_MODEL"] % c["N_HEADS"] == 0, "D_MODEL must be divisible by N_HEADS")
     need(0 <= c["MODALITY_DROPOUT"] < 1, "MODALITY_DROPOUT in [0,1)")
     need(c["TOPK_PAIRS"] >= 1, "TOPK_PAIRS >= 1")
+    need(c["GRAPH"]["hidden"] >= 8 and c["GRAPH"]["layers"] >= 1 and 0 <= c["GRAPH"]["dropout"] < 1, "GRAPH.hidden >= 8, layers >= 1, dropout in [0,1)")
+    need(c["MEM_LAYERS"] >= 1 and c["MAX_TRAIN_STEPS"] >= 8, "MEM_LAYERS >= 1, MAX_TRAIN_STEPS >= 8")
     need(0 <= c["W_TIER_B"] <= 1, "W_TIER_B in [0,1]")
     need(c["TIERB_AGREE_S"] > 0, "TIERB_AGREE_S > 0")
     need(c["GAMMA_PRE"] >= 0, "GAMMA_PRE >= 0")
