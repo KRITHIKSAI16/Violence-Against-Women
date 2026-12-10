@@ -9,7 +9,7 @@
 # *Why:* pinned installs, Drive mount, seeds and a version log make a run reproducible. On a laptop (`SMOKE=True`) nothing is installed or mounted.
 
 # %%
-import os, sys, json, time, math, random, hashlib, subprocess, platform, warnings, itertools, collections, copy, csv, glob, shutil
+import os, sys, json, time, math, random, hashlib, pickle, subprocess, platform, warnings, itertools, collections, copy, csv, glob, shutil
 from pathlib import Path
 
 IN_COLAB = "google.colab" in sys.modules or os.environ.get("COLAB_RELEASE_TAG") is not None

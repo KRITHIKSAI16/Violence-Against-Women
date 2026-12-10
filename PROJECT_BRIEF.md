@@ -104,6 +104,8 @@ description of each clip and an evaluation of its limits, NOT a buildup classifi
 
 ## 3. Dataset
 
+> **Update 2026-12-09 (Phase II, `colabfullpipeline/`):** three datasets are used there: ExtrAnom + XD-Violence + UCF-Crime; RWF-2000 is dropped (no lead-up footage). Phase I below is unchanged. Scope of the Phase II notebook: forecasting at t+2/5/10 s with Lead-Time AUC; see `colabfullpipeline/SPEC.md` and `docs/FULL_PIPELINE.md`.
+
 ### Primary dataset: ExtrAnom
 - Video-only dataset (no existing labels beyond folder/category name, no
   timestamps, no metadata files) — this is exactly the kind of input M3

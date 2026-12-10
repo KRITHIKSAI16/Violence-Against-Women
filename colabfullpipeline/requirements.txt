@@ -1,0 +1,24 @@
+# colabfullpipeline: pinned for reproducibility. On Colab torch/torchvision/numpy come preinstalled; do not reinstall them there.
+# Versions below are the ones the self-tests ran with locally (CPU); GPU stages (ultralytics, transformers models) were NOT run here: re-pin after your first GPU run (pip freeze).
+numpy>=1.26
+scipy>=1.11
+pandas>=2.1
+scikit-learn>=1.4
+matplotlib>=3.8
+opencv-python-headless>=4.9
+optuna>=3.5
+nbformat>=5.9
+nbconvert>=7.0
+ipykernel>=6.0
+torch>=2.2
+ultralytics>=8.2
+lapx>=0.5
+transformers>=4.45
+huggingface_hub>=0.24
+timm
+einops
+librosa>=0.10
+panns-inference
+decord
+accelerate
+bitsandbytes   # only for the 4-bit Qwen2.5-VL-7B option (Linux GPU)

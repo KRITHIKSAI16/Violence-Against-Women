@@ -3,7 +3,7 @@
 Live status. `PROJECT_BRIEF.md` = stable scope/spec. `docs/STATUS_REPORT.md` = readable summary with all results and the decisions log (share this with the team).
 `docs/ARCHITECTURE.md` = how it is built and every file format. `docs/VERIFY_CONTEXT.md` = how to check every output.
 
-Last updated: 2026-10-08.  Code: everything below is committed and pushed to `origin/main`; `python -m pytest -q` passes (178 tests).
+Last updated: 2026-12-10 (colabfullpipeline added on branch `colabfullpipeline`, not pushed).  Code: everything below is committed and pushed to `origin/main`; `python -m pytest -q` passes (178 tests).
 
 ---
 
@@ -26,6 +26,8 @@ Last updated: 2026-10-08.  Code: everything below is committed and pushed to `or
 | colab2 curated flow (`src/curated/`, `colab2/`, `docs/CURATED.md`) | **built, tested** | clips trimmed at human start time T; separate from Phase 1 |
 | Classifiers `colabclasstrim` / `colabclassfull` (`src/classcommon|classtrim|classfull/`, `configs/classify.yaml`, `docs/CLASSIFY.md`) | **built, 59 tests; not yet run on Colab/GPU** | violent vs non-violent; trim = last 3 s of colab2 clips, full = whole videos; per-block models + fusion, nested grouped CV, style/length shortcut baselines; optional Layer B captions (Qwen3-VL) |
 | Phase II (M10–M13) | not started, by design | |
+
+| colabfullpipeline (Phase II) | spec written 2026-12-09; notebook S0-S17 built and self-tested on synthetic worlds (CPU); **GPU / real-data stages never run** | branch `colabfullpipeline`, see `colabfullpipeline/README.md`, `docs/FULL_PIPELINE.md` |
 
 ## What to do next (in order)
 
@@ -72,7 +74,11 @@ and Youden/balanced accuracy; generated data stays out of git; Claude Code may c
 * After the benchmark: which cues are reliable enough to keep as "concern" cues, and the cue weights.
 * A CCTV-style subset of Normal clips for a fairer comparison (needs a decision on how to select it without using the label).
 * Classifiers: does the best model beat the `style` and `length` baselines and hold on same-resolution clips? Does Layer B (language-model captions) help (compare `text_*_geom` vs `text_*_full`) and is it acceptable given the no-LLM rule? Too few violent clips with start times T may block the trim task (`cv.min_per_class` = 10).
-* Whether to reintroduce UCF-Crime later as a second dataset (not needed now).
+* (resolved 2026-12-09) UCF-Crime and XD-Violence are added as datasets in `colabfullpipeline/`; RWF-2000 is dropped.
+* **O1** Stalking / Harassment without a human start time T: default = clip-level positives with no horizon labels. Confirm.
+* **O2** About 206 Normal clips are missing from the Drive copy of ExtrAnom (793 vs 1001; the paper has 500 Normal, Drive has 294). Ask the dataset owners / re-download.
+* **O3** Do any ExtrAnom clips carry audio? Unknown until the S2 audit (`ffprobe`) runs on the real files.
+* **O4** Qwen2.5-VL on a T4: 3B fp16 vs 7B 4-bit memory is unverified.
 
 ## How to keep this file useful
 Update this file when a module status changes, a notebook has been run, a decision is made, or a question is resolved. Edit `PROJECT_BRIEF.md` only if scope, dataset or constraints change.

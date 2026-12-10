@@ -21,7 +21,8 @@ CONFIG = dict(
   # perception
   PERCEPTION_FPS=10, YOLO=dict(model="yolov8n-pose.pt", imgsz=640, conf=0.1),
   TRACKER=dict(name="bytetrack", buffer=60, stitch_gap=45, stitch_dist=1.5),
-  GATE=dict(on=True, tau_quantile=0.7, pad_s=3.0), DEPTH=dict(model="depth-anything-v2-small", only_gated=True),
+  GATE=dict(on=True, tau_quantile=0.7, pad_s=3.0), HEAVY=dict(every_s=0.5, layout_every_s=5.0, max_depth_per_clip=400), DEPTH=dict(model="depth-anything-v2-small", only_gated=True),   # HEAVY: heavy blocks run every `every_s` on gated frames only
+  VIDEO_WIN_S=1.6,
   # blocks
   BLOCKS=dict(track_pose=True, alg1=True, ground_meters=True, camera=True, pose_rel=True, follow=True,
               scene=True, vehicle_obj=True, weapon=True, audio=True, arousal_pose=True,
@@ -48,6 +49,8 @@ CONFIG = dict(
   # alert + eval
   ALERT=dict(K=2, N=3, cooldown_s=10, FA_PER_HOUR_BUDGET=1.0),
   EVAL=dict(LT_GRID=list(range(0, 11)), L_MAX=10, BOOTSTRAP=2000, CALIBRATION="platt"),   # "temperature" = spec default; "platt" adds a bias that repairs the base-rate shift of balanced training
+  # run extras (S16): which optional analyses the full run executes
+  RUN=dict(ablations=False, cross_dataset=True, robustness=True, slices=True, latency=True, tierB=True),
   # hpo
   HPO=dict(on=False, trials=100, study="vaw_hpo", storage="sqlite:///VAW_full/hpo.db"),
 )

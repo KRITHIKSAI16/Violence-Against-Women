@@ -45,6 +45,12 @@ evaluation, not a classifier. A small human-annotated benchmark (about 60 clips,
 | 9 | Evaluation uses cross-validation **by clip**, equal weight per clip, and a **style-only shortcut probe** | to avoid fooling ourselves; this exposed the source difference of the Normal clips |
 | 10 | F1-maximising thresholds replaced by Youden/balanced accuracy | on this data F1 collapses to "call everything positive" (F1 0.77 for free) |
 | 11 | Everything generated stays out of git; Drive holds the data and results | repo is shared; videos and results are large |
+| 12 | (2026-12-09) The no-gender / no-language-model / no-Phase-II rules are lifted **inside `colabfullpipeline/` only**, under safeguards (blocks off by default, ablated, fairness-audited, no identity) | Phase II needs them to be tested; the safeguards are in `docs/FULL_PIPELINE.md` |
+| 13 | (2026-12-09) Add XD-Violence and UCF-Crime to ExtrAnom; drop RWF-2000 (5 s clips, no lead-up, so no horizon labels) | horizon labels need lead-up footage |
+| 14 | (2026-12-09) Onset labels: Tier A (human / dataset) wherever available, Tier B (signal + VLM agreement) only for training, weight `W_TIER_B` | only a few hundred real onsets exist; B noise must never enter a test metric |
+| 15 | (2026-12-09) Location / hour crime statistics are a deployment-time threshold prior with sensitivity analysis only | none of the three datasets has location or clock time, so it cannot be learned |
+
+**Finding (2026-12-09, I2):** the Drive copy of ExtrAnom has 793 clips (499 violent, 294 Normal); the paper lists 1001 videos with 500 Normal, so about 206 Normal clips are missing and the Normal class is a different-source minority (37/63 instead of 50/50). The S2 audit prints this.
 
 ---
 

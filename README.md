@@ -25,7 +25,8 @@ src/curated/, colab2/      hand-picked clips cut at human start time T (docs/CUR
 src/classcommon/, src/classtrim/, src/classfull/, configs/classify.yaml
 colabclasstrim/            notebook: will violence follow? (clips cut at T, last 3 s; needs a finished colab2 run)
 colabclassfull/            notebook: is violence in this video? (whole videos, label = category folder)   (docs/CLASSIFY.md)
-docs/                      status report, architecture, plan, verification guides
+colabfullpipeline/         Phase II: ONE self-contained notebook (S0-S17), SPEC.md, README.md, tests/ (see below)
+docs/                      status report, architecture, plan, verification guides (docs/FULL_PIPELINE.md for Phase II)
 data/sample/               12 clips, LOCAL ONLY (git-ignored; get them from the team Drive)
 ```
 
@@ -46,6 +47,10 @@ python -m src.report.story_video Stalking_v3                     # one clip: sto
 ```
 ## Run on Colab (full set)
 See `colab/README.md`: one-time setup (Drive shortcut, GitHub token secret), then notebooks `01` → `08` in order. The final deliverable is produced by notebook 08.
+
+## Full pipeline (Phase II, `colabfullpipeline/`)
+Forecasting violence onset (t+2/5/10 s) with Lead-Time AUC from tracked-person geometry, scene, audio and object cues over ExtrAnom + XD-Violence + UCF-Crime. One notebook, every setting in a `CONFIG` cell, resumable on Colab/Jupyter.
+Read `colabfullpipeline/README.md` (what runs on Colab and what needs a bigger GPU) and `docs/FULL_PIPELINE.md`. No result exists until it is run on the real data.
 
 ## Workflow
 Code and docs travel through GitHub; video data and results travel only through Drive (generated files are git-ignored). Pull before you start, keep `pytest` green, small commits that name the module.

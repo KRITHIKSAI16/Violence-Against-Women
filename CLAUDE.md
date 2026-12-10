@@ -26,8 +26,17 @@ Laptop sample: 12 clips in `data/sample/<Category>/` (git-ignored; ask the team)
 - Be honest in results: compare every category with Normal; Normal is a different source (style-only AUC 0.99), so never report category rates as accuracy; say when thresholds are tuned in-sample; label heuristics as heuristics
   (cue weights are untuned, the video cut is a heuristic, meters are approximate).
 - Never commit videos, tracks, Drive data, generated outputs (`data/context`, `data/report`, ...) or secrets. Never put the GitHub token in a file or notebook.
-- No future prediction (Phase II), no language model in the pipeline (one exception: the optional, switchable Layer B frame captions in `src/classcommon/vlm_caption.py`, ablated in the classify report; use `--no-captions` / `USE_CAPTIONS=False` to turn it off), no identity / gender / age inference, no `src/annotate/` LLM layer.
+- **Scope of these prohibitions:** they apply to everything outside `colabfullpipeline/`. Inside `colabfullpipeline/` the owners lifted them (decision 2026-12-09) under the safeguards in `docs/FULL_PIPELINE.md` section 'Safeguards' (spec section 12): gender / face-expression / caption / crime-prior blocks are OFF by default, switchable, ablated and fairness-audited; no identity, no re-identification, no stored crops; language models only for Tier B onset proposals and an ablation caption block; area crime statistics only shift a threshold. `colabfullpipeline/` notebook is deliberately self-contained (no `from src...`): an explicit exception to 'notebooks hold only cells'. The rules below ('never show the violent act', never commit data / secrets, do not push) still hold there.
+- Outside that folder: No future prediction (Phase II), no language model in the pipeline (one exception: the optional, switchable Layer B frame captions in `src/classcommon/vlm_caption.py`, ablated in the classify report; use `--no-captions` / `USE_CAPTIONS=False` to turn it off), no identity / gender / age inference, no `src/annotate/` LLM layer.
 - Update `STATE.md` when status or decisions change and `docs/STATUS_REPORT.md` when results change; edit `PROJECT_BRIEF.md` only if scope, dataset or constraints change.
+
+## colabfullpipeline/ (Phase II notebook; read `colabfullpipeline/README.md` and `SPEC.md`)
+```
+python colabfullpipeline/tools/build_notebook.py                  # cells/s*.py -> VAW_full_pipeline.ipynb (edit the .py cells, not the notebook)
+VAW_SMOKE=1 python colabfullpipeline/tests/run_nb.py colabfullpipeline/VAW_full_pipeline.ipynb   # fast: run every self-test cell
+python colabfullpipeline/tests/smoke_test.py data/sample         # nbconvert on the 12 clips (CPU, <10 min)
+```
+- Branch `colabfullpipeline`; the user pushes manually (do not `git push`). Commit notebook with outputs cleared. Every tunable lives in the `CONFIG` cell; self-tests use synthetic worlds with known answers. Nothing in it is a result until run on real data.
 
 ## Classification pipelines (read `docs/CLASSIFY.md` before touching them)
 - trim = "will violence follow?" (colab2 clips, every clip judged on its last 3 s); full = "is violence in this video?" (whole videos, label = category folder, no start times). Outputs go to `VAW_results/classtrim/` and `VAW_results/classfull/`.
@@ -36,7 +45,7 @@ Laptop sample: 12 clips in `data/sample/<Category>/` (git-ignored; ask the team)
 - GPU stages (captions, encoders, tracking) are not unit-tested; the logic around them is, with fake encoders / captioner (`tests/class_helpers.py`).
 
 ## Git
-The repo owner authorized Claude Code to commit and push to `origin main` in the owner's sessions (small commits, no force-push). If you are working for another team member, ask your user before pushing.
+The repo owner authorized Claude Code to commit and push to `origin main` in the owner's sessions (small commits, no force-push). If you are working for another team member, ask your user before pushing. **Exception: branch `colabfullpipeline` is never pushed by Claude Code** (spec section 0); the user pushes it manually.
 
 ## Pitfalls (more in PROJECT_BRIEF.md §8)
 - Windows + git-bash: Python cannot see `/tmp`; heredocs with nested quotes break the shell, so write scripts and files with the editor tools.
