@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S3. Preprocess (module M2)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* different sources have different fps, sizes and codecs (AV1 breaks OpenCV). Everything is re-encoded to 30 fps with the longest side
 # at most 640 (aspect kept, even sizes because H.264 needs them), and audio is split to 16 kHz mono for the audio block. Corrupt files are
 # recorded, not fatal. Outputs go to `clean/` and are skipped when they already exist (resume safety).

@@ -1,9 +1,13 @@
 # %% [markdown]
 # ## S2. Data: manifests for the three datasets, audit (module M1)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE (IT ONLY DEFINES THE BUILDERS AND SELF-TESTS THEM). THE SIX CATEGORY FOLDERS MUST SIT DIRECTLY INSIDE VAW/violence, NEXT TO THE ucf_crime FOLDER.**
 # *Why:* every later step keys on one manifest. The audit exposes things that decide the design: which clips have audio (O3),
 # how fps / resolution differ by source (the style shortcut, I3), duplicates (leakage), and the missing Normal clips (I2).
-# Layouts expected under `DRIVE_ROOT/raw/` : `extranom/<Category>/*.mp4`, `xd_violence/{train,test}/*.mp4` + `xd_violence/annotations.txt`,
-# `ucf_crime/<Class>/*.mp4` + `ucf_crime/Temporal_Anomaly_Annotation_for_Testing_Videos.txt` + `ucf_crime/Anomaly_Test.txt`. **(verify at first run)**
+# Layout expected under `DRIVE_ROOT/DATA_DIR` (shared drive `VAW`, folder `violence`): the six ExtrAnom category folders directly inside it (`<Category>/*.mp4`, Normal included),
+# plus `ucf_crime/` (filled automatically from Kaggle by the driver), optionally `xd_violence/{train,test}/*.mp4` + `annotations.txt`, optionally `holdout_clips.txt`. **(verify at first run)**
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.** It only defines the manifest builders and runs a self-test on synthetic clips (CPU).
 
 # %%
 import cv2, re
@@ -96,13 +100,17 @@ def klass(dataset, category, cfg):
     return "violent" if category in cfg["POSITIVE_CLASSES"][key] else "other"
 
 
+NON_CATEGORY_DIRS = {"ucf_crime", "xd_violence", "labels", "_kaggle", "_kaggle_cache"}      # sit beside the ExtrAnom category folders inside `violence/`
+
+
 def build_extranom(root, cfg):
+    """`root` is the `violence` folder itself: every sub-folder that is not a dataset folder is one ExtrAnom category."""
     holdout = set(EXTRANOM_HOLDOUT)
     hp = Path(root) / "holdout_clips.txt"
     if hp.exists():
         holdout = {l.strip() for l in hp.read_text().splitlines() if l.strip() and not l.startswith("#")}
     rows = []
-    for cdir in sorted(p for p in Path(root).glob("*") if p.is_dir()):
+    for cdir in sorted(p for p in Path(root).glob("*") if p.is_dir() and p.name not in NON_CATEGORY_DIRS and not p.name.startswith(".")):
         for v in _videos(cdir):
             rows.append(dict(clip_id=v.stem, dataset="extranom", category=cdir.name, path=str(v),
                              split="test" if v.stem in holdout else "train", has_time_labels=False))
@@ -145,11 +153,44 @@ def build_ucf(root, cfg):
                 iv = [(int(p[i]), int(p[i + 1])) for i in (2, 4) if int(p[i]) >= 0]
                 ann[Path(p[0]).stem] = iv
     rows = []
-    for cdir in sorted(p for p in Path(root).glob("*") if p.is_dir()):
-        for v in _videos(cdir):
-            rows.append(dict(clip_id=v.stem, dataset="ucf_crime", category=cdir.name, path=str(v),
-                             split="test" if v.stem in test else "train", has_time_labels=v.stem in ann, frame_intervals=ann.get(v.stem)))
+    for v in _videos(root):                               # class = the folder that directly holds the video (works for nested Kaggle layouts)
+        rows.append(dict(clip_id=v.stem, dataset="ucf_crime", category=v.parent.name, path=str(v),
+                         split="test" if v.stem in test else "train", has_time_labels=v.stem in ann, frame_intervals=ann.get(v.stem)))
     return rows
+
+
+def count_videos(folder):
+    return len(_videos(folder))
+
+
+def download_ucf_kaggle(dest, handle, log=print):
+    """Download the UCF-Crime Kaggle mirror straight into `dest` (= violence/ucf_crime). Skips when `dest` already holds videos.
+    Needs Kaggle credentials: Colab secrets KAGGLE_USERNAME and KAGGLE_KEY (or the same environment variables). Returns the number of videos found."""
+    dest = Path(dest); dest.mkdir(parents=True, exist_ok=True)
+    if count_videos(dest):
+        log(f"UCF-Crime: {count_videos(dest)} videos already in {dest}, download skipped"); return count_videos(dest)
+    for k in ("KAGGLE_USERNAME", "KAGGLE_KEY"):
+        if not os.environ.get(k):
+            try:
+                from google.colab import userdata
+                os.environ[k] = userdata.get(k)
+            except Exception:
+                pass
+    if not (os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY")) and not (Path.home() / ".kaggle" / "kaggle.json").exists():
+        raise RuntimeError("no Kaggle credentials: add Colab secrets KAGGLE_USERNAME and KAGGLE_KEY (key icon in the left bar, notebook access on), then rerun")
+    import kagglehub
+    cache = dest / "_kaggle"; os.environ["KAGGLEHUB_CACHE"] = str(cache)       # download lands inside the shared drive, no second copy on the small Colab disk
+    got = Path(kagglehub.dataset_download(handle)); log(f"UCF-Crime downloaded to {got}")
+    for item in got.iterdir():                                                # lift the dataset's top level into ucf_crime/ so class folders sit directly under it
+        t = dest / item.name
+        if not t.exists():
+            shutil.move(str(item), str(t))
+    shutil.rmtree(cache, ignore_errors=True)
+    n = count_videos(dest)
+    if n == 0:
+        top = sorted(p.name for p in dest.iterdir())[:12]
+        log(f"WARNING: no video files in {dest} after the download (top level: {top}). The Kaggle mirror may hold extracted frames, not videos: check the layout before running.")
+    return n
 
 
 def cap_per_split(rows, cfg):
@@ -174,8 +215,9 @@ def extranom_missing_normal(rows):
 
 
 def build_manifest(raw_root, cfg, probe=True):
+    """`raw_root` = DRIVE_ROOT/DATA_DIR (the `violence` folder)."""
     raw_root = Path(raw_root); rows = []
-    if cfg["DATASETS"]["extranom"]: rows += build_extranom(raw_root / "extranom", cfg)
+    if cfg["DATASETS"]["extranom"]: rows += build_extranom(raw_root, cfg)
     if cfg["DATASETS"]["xd_violence"]: rows += build_xd(raw_root / "xd_violence", cfg)
     if cfg["DATASETS"]["ucf_crime"]: rows += build_ucf(raw_root / "ucf_crime", cfg)
     rows = cap_per_split(rows, cfg)
@@ -221,7 +263,7 @@ def _selftest_s2():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         for i, (cat, n) in enumerate([("Normal", 3), ("Stalking", 2), ("Harassment", 2)]):
-            for k in range(n): _write_video(d / "extranom" / cat / f"{cat}_v{k}.mp4", seed=10 * i + k)
+            for k in range(n): _write_video(d / cat / f"{cat}_v{k}.mp4", seed=10 * i + k)
         _write_video(d / "xd_violence/train/A.Movie__#01_label_B5-0-0.mp4", seed=50)
         _write_video(d / "xd_violence/train/B.Movie__#01_label_B6-0-0.mp4", seed=51)
         _write_video(d / "xd_violence/test/C.Movie__#01_label_A.mp4", seed=52)
@@ -231,6 +273,7 @@ def _selftest_s2():
         _write_video(d / "ucf_crime/Assault/Assault002_x264.mp4", seed=60)       # same pixels as 001: must group as a duplicate
         (d / "ucf_crime/Anomaly_Test.txt").write_text("Assault/Assault002_x264.mp4\n")
         (d / "ucf_crime/Temporal_Anomaly_Annotation_for_Testing_Videos.txt").write_text("Assault002_x264.mp4  Assault  4 9 -1 -1\n")
+        assert download_ucf_kaggle(d / "ucf_crime", "unused/handle", log=lambda *a: None) == 3, "a folder that already holds videos must not trigger a download"
         rows = build_manifest(d, cfg)
         by = {r["clip_id"]: r for r in rows}
         assert len(rows) == 7 + 3 + 3, len(rows)

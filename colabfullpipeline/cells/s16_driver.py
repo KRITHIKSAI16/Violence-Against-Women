@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S16. The driver: real data -> caches -> records -> train -> evaluate -> export
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE (IT ONLY DEFINES THE DRIVER AND SELF-TESTS IT WITH FAKE MODELS ON CPU). THE REAL GPU WORK STARTS IN S17.**
 # *Why:* S5 to S15 are the parts; this section runs them on real videos in the right order, **resumably** (every per-clip output is written to Drive and skipped if it exists; progress is
 # rebuilt from the files on disk, never from a progress file). Heavy perception (objects, weapons, scene layout, depth, audio tags, video-window embeddings) runs only on **gated** frames
 # (the Algorithm 1 screening gate, PO4) every `HEAVY.every_s` seconds. The model wrappers are plain callables, so the glue is tested here with fakes; the real models only run on a GPU machine.
@@ -245,9 +247,13 @@ def evaluate_run(train, val, test, cfg, run_dir, seeds=None, log=print):
 
 def run_pipeline(cfg, log=print):
     """The full real-data run. Each stage is resumable; nothing here is unit-tested against real weights (see the README for what runs where)."""
-    root = Path(cfg["DRIVE_ROOT"]); rd = dict(raw=root / "raw", clean=root / "clean", labels=root / "labels", perception=root / "cache" / "perception", features=root / "cache" / "features", work=root / "work", run=root / "runs" / cfg["RUN_NAME"])
+    root = Path(cfg["DRIVE_ROOT"]); data = root / cfg["DATA_DIR"]; out = root / cfg["RESULTS_DIR"]       # e.g. Shareddrives/VAW/violence and Shareddrives/VAW/VAW_results/pipelinerunfull
+    rd = dict(raw=data, clean=out / "clean", labels=out / "labels", perception=out / "cache" / "perception", features=out / "cache" / "features", work=out / "work", run=out / "runs" / cfg["RUN_NAME"])
     for p in rd.values():
         Path(p).mkdir(parents=True, exist_ok=True)
+    cfg = copy.deepcopy(cfg); cfg["HPO"]["storage"] = cfg["HPO"]["storage"] or f"sqlite:///{(out / 'hpo.db').as_posix()}"
+    if cfg["DATASETS"]["ucf_crime"] and cfg.get("AUTO_DOWNLOAD_UCF"):
+        n_ucf = download_ucf_kaggle(data / "ucf_crime", cfg["UCF_KAGGLE"], log); log(f"S2 UCF-Crime videos available: {n_ucf}")
     rows = build_manifest(rd["raw"], cfg); log(f"S2 manifest: {len(rows)} clips"); log(audit_table(rows).to_string())
     pre = {r["clip_id"]: r for r in preprocess_all(rows, rd["clean"], cfg)}; rows = [dict(r, **{k: pre[r["clip_id"]][k] for k in ("clean_path", "audio_path", "status")}) for r in rows if pre.get(r["clip_id"], {}).get("status") in ("ok", "skipped")]
     onsets = merge_onsets(tierA_onsets(rows, rd["labels"] / "extranom_T.csv" if (rd["labels"] / "extranom_T.csv").exists() else None, rd["labels"] / "team_sheet.csv" if (rd["labels"] / "team_sheet.csv").exists() else None))
@@ -323,7 +329,7 @@ def _selftest_s16():
         assert rec["steps"]["video_avail"].any() and rec["steps"]["video"].shape[1] == 8 and (rec["mask"][rec["steps"]["times"] >= 4.0] == 0).all()
         assert (rd["features"] / "A" / "c_steps.npz").exists(); rec2 = build_record(row, lab, rd, cfg, models); assert np.allclose(rec2["steps"]["nodes"], rec["steps"]["nodes"])
         # a model that is missing makes its block unavailable and says why (no weights for weapons)
-        m2 = Models(cfg, dict(gate_tau=-1.0)); (rd["perception"] / "A" / "c_extras.pkl").unlink(); ex3 = perceive_heavy(row, rd, cfg, m2); assert "weapons" in ex3["meta"]["missing"] and "objects" in ex3["meta"]["missing"] and "weapons" not in ex3
+        m2 = Models(cfg, dict(gate_tau=-1.0, objects=None, weapons=None, layout=None, depth=None, audio_tags=None, embed=None));   # every loader mocked as unavailable: never depend on the real loaders failing (rd["perception"] / "A" / "c_extras.pkl").unlink(); ex3 = perceive_heavy(row, rd, cfg, m2); assert "weapons" in ex3["meta"]["missing"] and "objects" in ex3["meta"]["missing"] and "weapons" not in ex3
     # split: official test kept, Tier B never in val/test, no clip in two sets, groups intact
     allr = synth_records(30, 30, cfg, seed=31, S_range=(30, 40));
     for i, r in enumerate(allr):

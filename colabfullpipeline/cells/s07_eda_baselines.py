@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S7. EDA and shortcut probes (module M5)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* the repo's central finding is that filming style (resolution, fps, camera motion, brightness) separates Normal from violent clips with AUC 0.99 while
 # behaviour features sit at chance on static-camera clips. Before any model is trusted, this section measures how much of the label is explained by
 # **style alone**, by **length alone**, and by a **shuffled label** (must be ~0.5). It also reports missingness per block and dataset.
@@ -116,6 +118,8 @@ print("   all-positive F1 (what 'predict everything violent' scores):", _p0["all
 
 # %% [markdown]
 # ## S8. Baselines (modules M6, M7)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE (OPTIONAL: EVAL.N_BLOCK_BASELINES IN S1 CAPS HOW MANY PER-BLOCK BASELINES RUN; None = ALL).**
 # *Why:* a model is only interesting if it beats the cheap alternatives that exploit shortcuts or the raw Algorithm 1 score. Every baseline emits the same thing as
 # the final model: per clip, a risk score per step and horizon (S, H), so S12 can score them all with the same alert policy and Lead-Time AUC.
 # `style_only` and `length_only` give each clip ONE score for every step: if they look good under Lead-Time AUC, the metric is rewarding the shortcut.
@@ -208,7 +212,7 @@ def run_baselines(recs, cfg, pos_t=None, neg_t=None, seed=0):
         out[kind] = sc
     out["alg1_score"] = {r["clip_id"]: baseline_alg1(r, cfg) for r in recs}; out["m9_rule_gate"] = {r["clip_id"]: baseline_rule_gate(r, cfg) for r in recs}
     out["window_gbm"] = oof_step_models(recs, cfg, "gbm", None, seed=seed)
-    for b in [b for b, v in cfg["BLOCKS"].items() if v and b in CONTEXT_BLOCKS + OBJECT_BLOCKS + ["audio"]][:6]:
+    for b in [b for b, v in cfg["BLOCKS"].items() if v and b in CONTEXT_BLOCKS + OBJECT_BLOCKS + ["audio"]][:cfg["EVAL"].get("N_BLOCK_BASELINES")]:
         out[f"per_block_logreg:{b}"] = oof_step_models(recs, cfg, "logreg", b, seed=seed)
     if pos_t is not None:
         out["zero_shot_vlm_margin"] = {r["clip_id"]: baseline_zero_shot(r, cfg, pos_t, neg_t) for r in recs}

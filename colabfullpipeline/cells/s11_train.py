@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S11. Training, early stopping, checkpoints and hyperparameter search (module M11)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE. HPO IS OFF; TURN IT ON ONLY WITH HPO.on=True IN S1 (THE STUDY FILE hpo.db IS SAVED IN THE RESULTS FOLDER).**
 # *Why:* all sweeps (heads, memory, losses) run on **cached tensors**, so hundreds of trials fit in a T4 session. Early stopping watches the validation task loss
 # (spec E9); model selection uses validation Lead-Time AUC (S12). Optuna (TPE + median pruner) stores its study in SQLite on Drive so a dropped session resumes;
 # every trial logs the full CONFIG hash, git commit, seed, package versions and wall time. Test sets are never touched here.

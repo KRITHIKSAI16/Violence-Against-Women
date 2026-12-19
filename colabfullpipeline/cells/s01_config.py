@@ -1,14 +1,19 @@
 # %% [markdown]
 # ## S1. CONFIG
+#
+# **BEFORE RUNNING THIS CELL, CHECK: SMOKE=False. DRIVE_ROOT="/content/drive/Shareddrives/VAW" (THE MOUNTED SHARED DRIVE). DATA_DIR="violence" (VIDEOS). RESULTS_DIR="VAW_results/pipelinerunfull" (ALL OUTPUTS OF THIS RUN). RUN_NAME (CHANGE IT FOR EVERY NEW EXPERIMENT SO NOTHING IS OVERWRITTEN). DATASETS: SET xd_violence=True ONLY IF YOU PUT IT IN violence/xd_violence. BLOCKS: SET weapon=False UNLESS YOU HAVE FINE-TUNED WEIGHTS AND SET WEAPON.weights TO THEIR PATH. MAX_VIDEOS: LOWER IT FOR A FIRST RUN.**
 # *Why:* all tunable values live in one dict so a run is described by one JSON and one hash. `validate_config` rejects impossible
 # or contradictory settings before any expensive step starts. Edit only this cell to run another experiment.
 
 # %%
 CONFIG = dict(
   # run
-  RUN_NAME="run_001", SMOKE=False, SEEDS=[0, 1, 2, 3, 4], DRIVE_ROOT="/content/drive/MyDrive/VAW_full",
+  RUN_NAME="run_001", SMOKE=False, SEEDS=[0, 1, 2, 3, 4], DRIVE_ROOT="/content/drive/Shareddrives/VAW",
+  DATA_DIR="violence", RESULTS_DIR="VAW_results/pipelinerunfull",   # videos: DRIVE_ROOT/DATA_DIR ; every output of this run: DRIVE_ROOT/RESULTS_DIR
+  AUTO_DOWNLOAD_UCF=True, UCF_KAGGLE="minhajuddinmeraj/anomalydetectiondatasetucf",   # the driver downloads UCF-Crime into DATA_DIR/ucf_crime when it has no videos yet
+
   # data
-  DATASETS=dict(extranom=True, xd_violence=True, ucf_crime=True, rwf2000=False),
+  DATASETS=dict(extranom=True, xd_violence=False, ucf_crime=True, rwf2000=False),   # xd_violence: set True only if you put it in DATA_DIR/xd_violence
   MAX_VIDEOS=dict(extranom=None, xd_violence_train=600, xd_violence_test=800, ucf_train=600, ucf_test=290),
   POSITIVE_CLASSES=dict(
       xd=["Abuse", "Fighting", "Riot", "Shooting"],
@@ -48,11 +53,11 @@ CONFIG = dict(
   OPT=dict(lr=3e-4, wd=1e-2, batch=32, epochs=60, patience=10, clip=1.0),
   # alert + eval
   ALERT=dict(K=2, N=3, cooldown_s=10, FA_PER_HOUR_BUDGET=1.0),
-  EVAL=dict(LT_GRID=list(range(0, 11)), L_MAX=10, BOOTSTRAP=2000, CALIBRATION="platt"),   # "temperature" = spec default; "platt" adds a bias that repairs the base-rate shift of balanced training
+  EVAL=dict(LT_GRID=list(range(0, 11)), L_MAX=10, BOOTSTRAP=2000, CALIBRATION="platt", N_BLOCK_BASELINES=None),   # N_BLOCK_BASELINES: None = one per-block baseline for every enabled block, or an int cap (first N in BLOCKS order)   # "temperature" = spec default; "platt" adds a bias that repairs the base-rate shift of balanced training
   # run extras (S16): which optional analyses the full run executes
   RUN=dict(ablations=False, cross_dataset=True, robustness=True, slices=True, latency=True, tierB=True),
   # hpo
-  HPO=dict(on=False, trials=100, study="vaw_hpo", storage="sqlite:///VAW_full/hpo.db"),
+  HPO=dict(on=False, trials=100, study="vaw_hpo", storage=None),   # None -> sqlite file inside the results folder (set by the driver)
 )
 
 # ---- choices the code understands (validation uses these) ----
@@ -108,6 +113,8 @@ def validate_config(c):
     need(c["ALERT"]["K"] <= c["ALERT"]["N"], "ALERT.K must be <= ALERT.N")
     need(c["EVAL"]["L_MAX"] <= max(c["EVAL"]["LT_GRID"]) and min(c["EVAL"]["LT_GRID"]) == 0, "LT_GRID must start at 0 and reach L_MAX")
     need(c["EVAL"]["CALIBRATION"] in ("temperature", "platt", "isotonic", "none"), "CALIBRATION must be temperature / platt / isotonic / none")
+    nb_ = c["EVAL"].get("N_BLOCK_BASELINES"); need(nb_ is None or (isinstance(nb_, int) and nb_ >= 1), "EVAL.N_BLOCK_BASELINES must be None or an int >= 1")
+    need(bool(c["DATA_DIR"]) and bool(c["RESULTS_DIR"]), "DATA_DIR and RESULTS_DIR must be set")
     need(c["OPT"]["batch"] >= 1 and c["OPT"]["epochs"] >= 1 and c["OPT"]["lr"] > 0, "OPT values must be positive")
     need(set(c["SEEDS"]) and all(isinstance(s, int) for s in c["SEEDS"]), "SEEDS must be ints")
     unknown = set(c["BLOCKS"]) - {"track_pose", "alg1", "ground_meters", "camera", "pose_rel", "follow", "scene", "vehicle_obj", "weapon", "audio",

@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S4. Labels: tiers, onsets, horizon targets (module M3)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE. FOR REAL ONSET TIMES PUT labels/extranom_T.csv (clip_id,T_e) IN VAW/VAW_results/pipelinerunfull/labels/ BEFORE S17.**
 # *Why:* the whole task is "will violence begin within h seconds?". That needs an onset time T_e per clip.
 # **Tier A** = human or dataset-provided (ExtrAnom colab2 start times, UCF-Crime / XD-Violence test annotations, team sheets): used for evaluation and training, weight 1.
 # **Tier B** = pseudo-onsets (a signal change-point checked by a vision-language model; both must agree): training only, weight `W_TIER_B`, never in a test metric.

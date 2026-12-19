@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S6a. Feature engineering, part 1: geometry (ported from `src/context/`)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* the proposal's interaction graph needs people in metres, who faces whom, who reaches / touches, who follows whom, and a camera that is
 # known to be still or moving. These functions are copied from the repo (ground plane, camera motion, pose relations, lagged-path following) and
 # re-tested here with the same kind of synthetic worlds (approach from behind vs frontal, following vs side by side, contact, cropped boxes).

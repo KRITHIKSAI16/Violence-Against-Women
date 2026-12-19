@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S12. Evaluation metrics (module M13), including Lead-Time AUC
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* plain AUC and F1 hide what matters for prevention: **how early** a correct alert comes and **how many false alarms** an operator must tolerate (the repo already showed
 # F1 0.77 = "predict everything violent"). This section implements exactly the definitions of the spec:
 # * **Alert policy** (6.5): alert when the K-th largest of the last N scores `a_t = max_h R_{t+h}` reaches tau (temporal coherence), with cooldown.

@@ -6,6 +6,8 @@
 # **Status of claims:** nothing in this notebook is a result until you run it. Negative or partial results are reported as such.
 #
 # ## S0. Setup
+#
+# **BEFORE RUNNING THIS CELL: (1) RUNTIME > CHANGE RUNTIME TYPE > T4 GPU. (2) YOU MUST HAVE ACCESS TO THE SHARED DRIVE NAMED "VAW" AND ACCEPT THE GOOGLE DRIVE POPUP. (3) FOR THE AUTOMATIC UCF-CRIME DOWNLOAD, ADD TWO COLAB SECRETS (KEY ICON IN THE LEFT BAR, NOTEBOOK ACCESS ON): KAGGLE_USERNAME AND KAGGLE_KEY (KAGGLE > SETTINGS > CREATE NEW TOKEN). (4) OPTIONAL: SECRET HF_TOKEN ONLY IF YOU WANT INTERNVIDEO2 (GATED).**
 # *Why:* pinned installs, Drive mount, seeds and a version log make a run reproducible. On a laptop (`SMOKE=True`) nothing is installed or mounted.
 
 # %%
@@ -15,7 +17,7 @@ from pathlib import Path
 IN_COLAB = "google.colab" in sys.modules or os.environ.get("COLAB_RELEASE_TAG") is not None
 SMOKE_ENV = os.environ.get("VAW_SMOKE", "") == "1"          # the smoke test (tests/) sets this; in Colab set SMOKE in CONFIG instead
 
-REQUIREMENTS = ["ultralytics", "lapx", "transformers", "librosa", "optuna", "scikit-learn", "opencv-python-headless", "decord", "scipy", "pandas", "matplotlib"]
+REQUIREMENTS = ["ultralytics", "lapx", "transformers", "librosa", "optuna", "scikit-learn", "opencv-python-headless", "decord", "scipy", "pandas", "matplotlib", "kagglehub"]
 if IN_COLAB and not SMOKE_ENV:
     # versions are pinned in colabfullpipeline/requirements.txt; Colab ships torch, so it is not reinstalled
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", *REQUIREMENTS], check=False)

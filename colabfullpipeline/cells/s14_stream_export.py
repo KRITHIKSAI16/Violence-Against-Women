@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S14. Streaming inference (Algorithm 3) and the alert video
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* the deployed system must work frame by frame, not on whole clips. `StreamingRunner` keeps the rolling buffer of fused steps and, for every new step, returns the risk for each horizon
 # and applies the alert policy (K of N, cooldown, hysteresis). Its output is **identical to the offline pass** (tested). It runs here on cached step tensors; a live camera needs the per-frame
 # perception of S5 to produce those steps. The alert video follows the repo rule: **it ends before the violent act and shows an end card instead** (the cut is `T_e - margin`; a violent clip
@@ -108,6 +110,8 @@ print(f"S14 OK  streaming output equals the offline pass for 4 memory types; onl
 
 # %% [markdown]
 # ## S15. Export: results, figures, config snapshot, model card
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.** THE REAL EXPORT GOES TO VAW/VAW_results/pipelinerunfull/runs/<RUN_NAME>/ (WRITTEN BY S17).
 # *Why:* a run must be reproducible and reviewable. Everything goes to `runs/<RUN_NAME>/`: `config.json` + hash, `metrics.json`, `tables/*.csv`, `figures/*.png` and a **model card** that states the intended
 # use, the non-uses, the known failure modes and the subgroup results (spec section 12). Nothing here contains video frames or crops.
 

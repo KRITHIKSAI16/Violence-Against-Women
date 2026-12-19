@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S5. Perception caches (modules M8a, M9 gate)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE FOR THE SELF-TEST. FOR THE REAL RUN: WEAPON.weights (S1) MUST POINT TO YOUR WEAPON DETECTOR OR THE WEAPON BLOCK STAYS UNAVAILABLE; pip install panns_inference FOR AUDIO TAGS; HF_TOKEN SECRET FOR INTERNVIDEO2.**
 # *Why:* the slow models run once per clip and write to Drive; every later experiment (thousands of trials) reads the cache.
 # Contents: pose + tracks (YOLOv8-pose + ByteTrack / BoT-SORT, identity stitching, shot-aware), Algorithm 1 gate, COCO objects, weapon detections
 # (tiling + wrist crops), gated depth and layout, audio energy and AudioSet tags, video-window embeddings (InternVideo2 -> V-JEPA 2 -> X-CLIP chain).
@@ -561,7 +563,9 @@ print(f"S5 OK  stitching (no merge of simultaneous people, none across cuts); Al
 
 
 # %% [markdown]
-# ### S5 profile: milliseconds per frame for each block that is installed
+# ### 🔴 S5 profile (GPU): milliseconds per frame for each block that is installed
+#
+# **BEFORE RUNNING THIS CELL: RUNTIME MUST BE A GPU (T4). OTHERWISE THE TIMINGS ARE CPU TIMINGS AND USELESS FOR SIZING THE RUN.**
 # *Why:* the T4 budget decides how much of the dataset fits in a session. Blocks whose package or weights are missing are named as unavailable, not skipped silently.
 
 # %%

@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S9. The sequence model (module M10, Algorithms 2 and 3)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* per step the model sees a small interaction graph (people, directed pair features, Algorithm 2 links) plus video, audio, object and context blocks. A graph encoder
 # gives g_t; a fusion layer with per-block projections and modality dropout gives z_t; the STRD memory attends over the last `MEMORY_S` seconds of z; heads output the risk that
 # violence begins within each horizon. Everything is **causal**: the output at step t is a function of steps <= t only (tested for every attention type).

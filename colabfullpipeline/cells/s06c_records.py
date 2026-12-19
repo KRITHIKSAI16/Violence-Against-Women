@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S6c. Clip records, targets, and a synthetic benchmark world
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* every later section works on a list of **records** (one per clip: step tensors + labels + style + split + weight). `attach_targets` turns an onset into
 # horizon labels, masks and the pre-violence window (S4). `synth_records` builds a *known-answer* world with the same tensor layout as real clips: a risk ramp
 # before each onset, decoy ramps in negatives, and a dial (`style_leak`) that lets filming style identify the class. The model, loss, metrics and shortcut probes

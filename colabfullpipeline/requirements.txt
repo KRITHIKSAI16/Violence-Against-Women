@@ -22,3 +22,5 @@ panns-inference
 decord
 accelerate
 bitsandbytes   # only for the 4-bit Qwen2.5-VL-7B option (Linux GPU)
+
+kagglehub   # automatic UCF-Crime download (S16 / S17)

@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S6b. Feature engineering, part 2: per-step tensors and the signal blocks (modules M4, Algorithm 1 and 2)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.**
 # *Why:* the sequence model reads one tensor set per memory step (`STEP_S`): graph nodes, directed edge features, an adjacency from Algorithm 2, and
 # one array per signal block with an `available` flag. A missing modality is a flag plus zeros, never a silent zero-fill (spec section 5).
 # **Causality is tested:** features at step s must not change when later frames are removed. This is what keeps the forecast honest.

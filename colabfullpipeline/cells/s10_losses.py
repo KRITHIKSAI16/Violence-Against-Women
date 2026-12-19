@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S10. Counterfactuals and losses (module M12, Algorithm 4)
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE. AFTER THE REAL RUN, IF cf_differs_frac IS LOW, SET LOSS.CF_TYPE TO ["reverse_window"] OR ["splice_other_clip"] IN S1.**
 # *Why:* the proposal adds a **plausibility** loss (a real pre-violence sequence must score higher than the same sequence made implausible) and a **repetition** loss (the risk should
 # not stay flat inside the pre-violence window). Two risks are tested here, not assumed (spec I6): (1) a counterfactual that does not change the inputs teaches nothing, so
 # we log `cf_differs_frac`; (2) "must change" can be satisfied by oscillation, so a `monotone_ramp` alternative penalises *decreases* instead. Also here: the task loss

@@ -1,5 +1,7 @@
 # %% [markdown]
 # ## S13. Ablations, fairness slices, the gender mask / flip test, robustness, prior sensitivity, cross-dataset transfer and the verdict
+#
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE.** (gender mask/flip runs only if BLOCKS.gender_dyad=True in S1.)
 # *Why:* a number is not a finding. This section answers RQ3 to RQ10 with confidence intervals: which signal blocks earn their place (add-one / drop-one with a paired bootstrap and Holm
 # correction), whether any subgroup is treated differently, whether the optional gender channel changes alerts (and is dropped if it does not help), how the model degrades under noise and
 # dropped tracks, how an area-level prior shifts alerts (sensitivity only), and whether results survive training on one source and testing on another.

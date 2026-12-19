@@ -13,16 +13,17 @@ The notebook is **built from** `cells/s*.py` by `python tools/build_notebook.py`
 
 ## How to run
 1. Colab: Runtime > T4 GPU. Open the notebook, run S0 to S16 (they are self-tests, a few minutes, no data needed).
-2. Put data under `DRIVE_ROOT/raw/` (default `/content/drive/MyDrive/VAW_full`):
-   `extranom/<Category>/<clip>.mp4` (+ optional `holdout_clips.txt`), `xd_violence/{train,test}/*.mp4` (+ `annotations.txt`), `ucf_crime/...` (Kaggle mirror `minhajuddinmeraj/anomalydetectiondatasetucf`; verify file counts in the S2 audit).
-   Optional labels: `labels/extranom_T.csv` (`clip_id,T_e`), `labels/team_sheet.csv`.
+2. Data lives on the shared drive `VAW` (`DRIVE_ROOT=/content/drive/Shareddrives/VAW`): videos in `violence/` (the six ExtrAnom category folders directly inside it, Normal included, plus optional `holdout_clips.txt`, optional `xd_violence/`).
+   `violence/ucf_crime/` is filled **automatically** from the Kaggle mirror `minhajuddinmeraj/anomalydetectiondatasetucf` at the start of S17 (needs Colab secrets `KAGGLE_USERNAME` and `KAGGLE_KEY`; skipped when videos are already there; verify file counts in the S2 audit).
+   Optional labels: `VAW_results/pipelinerunfull/labels/extranom_T.csv` (`clip_id,T_e`), `team_sheet.csv` there too.
 3. Edit `CONFIG` (S1), then in S17 set `RUN_FULL = True` (or `VAW_RUN=1`). Every per-clip output is cached on Drive and skipped on rerun: a dropped session resumes where it stopped.
 4. Smoke test: `python tests/smoke_test.py data/sample` (nbconvert, CPU, <10 min budget; pass no argument to run only the self-tests).
-5. Results: `runs/<RUN_NAME>/` (`config.json`, `config.hash`, `metrics.json`, `tables/*.csv`, `figures/*.png`, `MODEL_CARD.md`, `ckpt/`).
+5. Results: `VAW/VAW_results/pipelinerunfull/runs/<RUN_NAME>/` (`config.json`, `config.hash`, `metrics.json`, `tables/*.csv`, `figures/*.png`, `MODEL_CARD.md`, `ckpt/`).
 
 ## Drive layout
 ```
-VAW_full/ raw/{extranom,xd_violence,ucf_crime}/   clean/{videos,audio_16k}/   labels/
+VAW/ violence/ <6 category folders>/  ucf_crime/  [xd_violence/]  [holdout_clips.txt]      <- inputs (read only)
+     VAW_results/pipelinerunfull/ clean/{videos,audio_16k}/   labels/
           cache/perception/<ds>/<clip>_tracks.npz, <clip>_extras.pkl   cache/features/<ds>/<clip>_steps.npz
           runs/<RUN_NAME>/...   hpo.db   work/
 ```
