@@ -199,6 +199,9 @@ def split_records(recs, cfg, seed=0, val_frac=0.2):
         note = "no official test split present: a grouped hold-out fold was used (reported as such)"
     else:
         note = "official test splits"
+    tg = {r["dup_group"] for r in test}; leak = [r["clip_id"] for r in tr_pool if r["dup_group"] in tg]; tr_pool = [r for r in tr_pool if r["dup_group"] not in tg]      # near-duplicates of a test clip never train
+    if leak:
+        note += f"; {len(leak)} training clips left out because they duplicate a test clip"
     from sklearn.model_selection import StratifiedGroupKFold
     cl = np.array([r["klass"] == "violent" for r in tr_pool], int); g = np.array([r["dup_group"] for r in tr_pool]); k = max(2, int(round(1 / val_frac)))
     f = list(StratifiedGroupKFold(k, shuffle=True, random_state=seed + 1).split(np.zeros(len(tr_pool)), cl, g))[0]; vi = set(f[1].tolist())
@@ -245,31 +248,193 @@ def evaluate_run(train, val, test, cfg, run_dir, seeds=None, log=print):
     export_run(run_dir, cfg, R, tabs, fig, cf); return R
 
 
-def run_pipeline(cfg, log=print):
-    """The full real-data run. Each stage is resumable; nothing here is unit-tested against real weights (see the README for what runs where)."""
-    root = Path(cfg["DRIVE_ROOT"]); data = root / cfg["DATA_DIR"]; out = root / cfg["RESULTS_DIR"]       # e.g. Shareddrives/VAW/violence and Shareddrives/VAW/VAW_results/pipelinerunfull
+def evaluate_cv(recs, cfg, run_dir, seeds=None, log=print):
+    """Grouped, stratified cross-validation (EVAL_SPLIT 'cv'): every labeled clip is tested exactly once by models that never saw it or its near-duplicates. Early stopping, calibration and
+    the alert threshold use a validation slice of each training part. Needed while confirmed start times are few (the official split would leave only a handful of violent clips to train on);
+    its numbers are NOT comparable with results on the official test lists. Reported pooled and per dataset: Normal clips of one source against violent clips of the same source is the fair comparison."""
+    from sklearn.model_selection import StratifiedGroupKFold
+    seeds = seeds or cfg["SEEDS"]; metric = lt_metric(cfg); recs = [r for r in recs if r["status"] in (STATUS_ONSET, STATUS_NEG) and r["tier"] == "A"]
+    strat = np.array([f"{r['dataset']}|{r['klass']}" for r in recs]); g = np.array([r["dup_group"] for r in recs]); pos_g = {r["dup_group"] for r in recs if r["status"] == STATUS_ONSET}; K = cfg["CV_FOLDS"]
+    if len(pos_g) < 2 * K or len(set(g) - pos_g) < 2 * K:
+        raise ValueError(f"cross-validation with {K} folds needs at least {2 * K} violent clips with a start time and {2 * K} Normal clips; found {len(pos_g)} and {len(set(g) - pos_g)}. Add start times or lower CV_FOLDS.")
+    P, folds, ops, ck = {}, [], [], Path(run_dir) / "ckpt"; ck.mkdir(parents=True, exist_ok=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)                                       # a dataset x class cell smaller than K only means some folds lack it (shown in cv_folds.csv)
+        parts = list(StratifiedGroupKFold(K, shuffle=True, random_state=0).split(np.zeros(len(recs)), strat, g))
+        inner = [list(StratifiedGroupKFold(5, shuffle=True, random_state=1).split(np.zeros(len(tr)), strat[tr], g[tr]))[0] for tr, _ in parts]
+    for k, ((tr_i, te_i), (a, b)) in enumerate(zip(parts, inner)):
+        tr, va, te = [recs[tr_i[i]] for i in a], [recs[tr_i[i]] for i in b], [recs[i] for i in te_i]
+        fes = [fit_eval(tr, va, te, cfg, s) for s in seeds]; Pt = {c: np.mean([f["P_test"][c] for f in fes], 0) for c in fes[0]["P_test"]}; Pv = {c: np.mean([f["P_val"][c] for f in fes], 0) for c in fes[0]["P_val"]}
+        tau = choose_tau(Pv, va, cfg); op = operating_point(Pt, te, cfg, tau); ops.append(op); P.update(Pt)
+        folds.append(dict(fold=k, train=len(tr), val=len(va), test=len(te), test_violent=op["n_pos"], lt_auc=metric(Pt, te), tau=tau, recall=op["recall"], fa_per_hour=op["fa_per_hour"]))
+        for s, f in zip(seeds, fes):
+            torch.save(f["model"].state_dict(), ck / f"fold{k}_seed{s}.pt")
+        log(f"  fold {k + 1}/{K}: train {len(tr)}, val {len(va)}, test {len(te)} ({op['n_pos']} violent), LT-AUC {folds[-1]['lt_auc']:.3f}")
+    B = cfg["EVAL"]["BOOTSTRAP"]; m = lt_metrics(P, recs, cfg); R = dict(split=f"{K}-fold grouped cross-validation", n_clips=len(recs), lt=m, lt_auc_ci=bootstrap_metric(metric, P, recs, B=B), lt_auc_per_fold=[f["lt_auc"] for f in folds])
+    tp, npos = sum(o["recall"] * o["n_pos"] for o in ops), sum(o["n_pos"] for o in ops); prev = npos / len(recs)
+    R["operating_point"] = dict(recall=tp / max(npos, 1), fa_per_hour=sum(o["n_alarms"] for o in ops) / max(sum(o["neg_hours"] for o in ops), 1e-9), n_pos=npos, thresholds=[o["tau"] for o in ops]); R["all_positive_f1"] = 2 * prev / (1 + prev)
+    R["calibration"] = calibration_report(P, recs, cfg); bl = run_baselines(recs, cfg, seed=0); R["baselines"] = {k: metric(v, recs) for k, v in bl.items()}; R["verdict"] = verdict(P, bl, recs, cfg, B=min(300, B))
+    R["probes"] = shortcut_probes(recs, seed=0); R["missingness"] = missingness_table(recs); per = []
+    for ds in sorted({r["dataset"] for r in recs}):
+        sub = [r for r in recs if r["dataset"] == ds]; np_ = sum(r["status"] == STATUS_ONSET for r in sub); row = dict(dataset=ds, violent=np_, normal=len(sub) - np_)
+        if min(np_, len(sub) - np_) < 10:
+            per.append(dict(row, status="too few clips to score alone")); continue
+        pt, lo, hi = bootstrap_metric(metric, P, sub, B=B); per.append(dict(row, status="ok", lt_auc=pt, lo=lo, hi=hi, style_only=metric(bl["style_only"], sub), length_only=metric(bl["length_only"], sub)))
+    R["per_dataset"] = per
+    tabs = dict(cv_folds=folds, per_dataset=per, baselines=[dict(name=k, lt_auc=v) for k, v in R["baselines"].items()] + [dict(name="model", lt_auc=m["lt_auc"])], missingness=R["missingness"],
+                shortcut_probes=[R["probes"]] if isinstance(R["probes"], dict) else R["probes"],
+                clips=[dict(clip_id=r["clip_id"], dataset=r["dataset"], category=r["category"], klass=r["klass"], T_e=r["T_e"], max_risk_before_onset=float(np.max(P[r["clip_id"]][r["mask"][:, 0] > 0])) if (r["mask"][:, 0] > 0).any() else None) for r in recs])
+    if cfg["RUN"]["slices"]:
+        tabs["slices"] = slice_report(P, recs, cfg, float(np.median([o["tau"] for o in ops])), B=min(200, B)); R["max_gap_recall"] = max_gap(tabs["slices"], "recall")
+    ex = next(r for r in recs if r["status"] == STATUS_ONSET)
+    fig = dict(auc_l=m["auc_l"], reliability={h: ece(np.concatenate([P[r["clip_id"]][r["mask"][:, i] > 0, i] for r in recs]), np.concatenate([r["y"][r["mask"][:, i] > 0, i] for r in recs]))[1] for i, h in enumerate(cfg["HORIZONS"])}, risk_example=(ex["steps"]["times"], P[ex["clip_id"]], ex["T_e"], cfg["HORIZONS"]))
+    cf = dict(data=f"{len(recs)} clips with confirmed labels ({npos} violent with a start time, {len(recs) - npos} Normal), {K}-fold grouped cross-validation (not the official test split)\n\n" + _fmt_table(per, ["dataset", "violent", "normal", "status"]),
+              results=f"LT-AUC {m['lt_auc']:.3f} (95% CI {R['lt_auc_ci'][1]:.3f} to {R['lt_auc_ci'][2]:.3f}) over all sources; per dataset:\n\n" + _fmt_table(per, ["dataset", "lt_auc", "lo", "hi", "style_only", "length_only"]),
+              shortcuts=_fmt_table(tabs["baselines"], ["name", "lt_auc"]) + f"\n\nVerdict: **{R['verdict']['claim']}**", slices=_fmt_table(tabs.get("slices", []), ["slice", "n", "n_pos", "n_neg", "status", "recall", "fa_per_hour"]))
+    export_run(run_dir, cfg, R, tabs, fig, cf)
+    log(f"  LT-AUC {m['lt_auc']:.3f}, CI {R['lt_auc_ci'][1]:.3f}..{R['lt_auc_ci'][2]:.3f} | style-only {R['baselines']['style_only']:.3f}, length-only {R['baselines']['length_only']:.3f}")
+    for r in per:
+        log("  " + (f"{r['dataset']}: LT-AUC {r['lt_auc']:.3f} ({r['lo']:.3f}..{r['hi']:.3f}), style-only {r['style_only']:.3f}, length-only {r['length_only']:.3f}" if r["status"] == "ok" else f"{r['dataset']}: {r['violent']} violent, {r['normal']} normal: {r['status']}"))
+    return R
+
+
+# ---------- the output folder: ours only ----------
+OWNER_FILE = "_THIS_FOLDER_BELONGS_TO_THE_PHASE2_NOTEBOOK.json"
+CACHE_KEYS = ["TARGET_FPS", "MAX_SIDE", "PERCEPTION_FPS", "YOLO", "TRACKER", "GATE", "HEAVY", "DEPTH", "VIDEO_WIN_S", "BLOCKS", "WEAPON", "DAIR", "AUDIO", "STEP_S", "TOPK_PAIRS", "TAU_LINK"]
+
+
+def prepare_output(cfg):
+    """Create (or reopen) RESULTS_DIR and return its path. The drive is shared, so this refuses the data folder, the folders of earlier runs, any folder around or inside them, any non-empty folder this
+    notebook did not create, a cache made with other settings, and a RUN_NAME that already has results."""
+    root = Path(cfg["DRIVE_ROOT"]); out = root / cfg["RESULTS_DIR"]; o = out.resolve(); protected = [root / cfg["DATA_DIR"]] + [root / r["dir"] for r in cfg["REUSE"]]
+    if o == root.resolve():
+        raise RuntimeError("RESULTS_DIR must be a folder of its own, not the shared drive itself")
+    for p in (q.resolve() for q in protected):
+        if o == p or p in o.parents or o in p.parents:
+            raise RuntimeError(f"RESULTS_DIR {out} overlaps {p}, which other people use. Choose a new folder name in S1.")
+    mark = out / OWNER_FILE; now = json.loads(json.dumps({k: cfg[k] for k in CACHE_KEYS}, default=str))
+    if out.exists() and any(out.iterdir()) and not mark.exists():
+        raise RuntimeError(f"{out} already holds files that this notebook did not make. Nothing was written. Choose a new RESULTS_DIR in S1.")
+    if mark.exists():
+        was = json.loads(mark.read_text(encoding="utf-8"))["cache_settings"]; diff = [k for k in CACHE_KEYS if was.get(k) != now[k]]
+        if diff:
+            raise RuntimeError(f"the caches in {out} were made with other values of {diff}. Use a new RESULTS_DIR (old clips and tracks can be reused through REUSE) or restore those values.")
+    if (out / "runs" / cfg["RUN_NAME"] / "metrics.json").exists():
+        raise RuntimeError(f"RUN_NAME {cfg['RUN_NAME']!r} already has results in {out}. Change RUN_NAME in S1 so nothing is overwritten.")
+    out.mkdir(parents=True, exist_ok=True)
+    if not mark.exists():
+        mark.write_text(json.dumps(dict(made_by="colabfullpipeline/VAW_full_pipeline.ipynb", created=time.strftime("%Y-%m-%d %H:%M"), cache_settings=now), indent=1), encoding="utf-8")
+    return out
+
+
+def attach_reuse(rows, cfg):
+    """Point each row at the clean video / tracks an earlier run already made (read only). Tracks count only when that run used the same tracking settings. Returns {what: count}."""
+    n = collections.Counter(); root = Path(cfg["DRIVE_ROOT"])
+    for r in rows:
+        for old in cfg["REUSE"]:
+            st = old["settings"]; d = root / old["dir"]; same = lambda keys: all(st.get(k) == cfg[k] for k in keys)
+            for stem in dict.fromkeys((r.get("source_stem", r["clip_id"]), r["clip_id"])):        # earlier runs used the raw file name, e.g. 'Assassination_v4 (1)'
+                v, t = d / "clean" / "videos" / r["dataset"] / f"{stem}.mp4", d / "cache" / "perception" / r["dataset"] / f"{stem}_tracks.npz"
+                if "reuse_video" not in r and same(["TARGET_FPS", "MAX_SIDE"]) and v.exists():
+                    r["reuse_video"] = str(v); n["clean videos"] += 1
+                if "reuse_tracks" not in r and same(["TARGET_FPS", "MAX_SIDE", "PERCEPTION_FPS", "YOLO", "TRACKER"]) and t.exists():
+                    r["reuse_tracks"] = str(t); n["tracks"] += 1
+    return dict(n)
+
+
+def _tracks_ok(path, row):
+    """A tracks file is usable when it loads completely and covers the clip."""
+    try:
+        with np.load(path) as z:
+            t = {k: z[k] for k in z.files}
+        d = row.get("clean_duration_s") or row.get("duration_s"); return {"fps", "n_frames", "frame_idx", "track_id", "bbox", "kpts"} <= set(t) and (not d or abs(int(t["n_frames"]) / float(t["fps"]) - d) <= max(0.5, 0.02 * d))
+    except Exception:
+        return False
+
+
+def get_tracks(row, rd, cfg, track=None):
+    """Tracks of one clip in OUR cache: kept if there, else copied from an earlier run, else tracked now. Returns (path, 'cached' | 'reused' | 'tracked')."""
+    tp = Path(rd["perception"]) / row["dataset"] / f"{row['clip_id']}_tracks.npz"; tp.parent.mkdir(parents=True, exist_ok=True)
+    if tp.exists():
+        return tp, "cached"
+    tmp = tp.with_name(tp.name + ".part")
+    if row.get("reuse_tracks") and _tracks_ok(row["reuse_tracks"], row):
+        shutil.copyfile(row["reuse_tracks"], tmp); how = "reused"
+    else:
+        t = (track or track_clip)(row["clean_path"], cfg, rd["work"]); how = "tracked"
+        with open(tmp, "wb") as f:
+            np.savez_compressed(f, **t)
+    os.replace(tmp, tp); return tp, how
+
+
+def load_human_onsets(cfg, out, log=print):
+    """Confirmed start times: ONSET_FILES under DRIVE_ROOT, then every csv / xlsx in RESULTS_DIR/labels. An earlier file wins; a clash is printed."""
+    root = Path(cfg["DRIVE_ROOT"]); files = [root / f for f in cfg["ONSET_FILES"]]; lab = Path(out) / "labels"
+    files += sorted(p for p in lab.glob("*") if p.suffix.lower() in (".csv", ".xlsx") and not p.name.startswith("~")) if lab.exists() else []
+    got = {}
+    for f in files:
+        if not f.exists():
+            log(f"S4 WARNING: start-time file not found: {f}"); continue
+        rows, probs = read_start_times(f); log(f"S4 {f.name}: {len(rows)} start times")
+        for p in probs:
+            log("  S4 check: " + p)
+        for r in rows:
+            if r["clip_id"] in got and abs(got[r["clip_id"]]["T_e"] - r["T_e"]) > 1e-6:
+                log(f"  S4 check: {r['clip_id']}: {got[r['clip_id']]['T_e']:g} s kept, {r['T_e']:g} s in {f.name} ignored")
+            got.setdefault(r["clip_id"], r)
+    return list(got.values())
+
+
+def run_pipeline(cfg, log=print, prepare_only=False):
+    """The full real-data run. Each stage is resumable. Reads DATA_DIR and the REUSE folders, writes only inside RESULTS_DIR (see prepare_output). prepare_only: stop after the clip list and
+    start times are settled (no GPU, a few minutes) to check the data first; returns the label table."""
+    cfg = copy.deepcopy(cfg); root = Path(cfg["DRIVE_ROOT"]); data = root / cfg["DATA_DIR"]
+    if not data.is_dir():
+        raise FileNotFoundError(f"{data} not found: mount Drive and check DRIVE_ROOT / DATA_DIR in S1")
+    out = prepare_output(cfg)
     rd = dict(raw=data, clean=out / "clean", labels=out / "labels", perception=out / "cache" / "perception", features=out / "cache" / "features", work=out / "work", run=out / "runs" / cfg["RUN_NAME"])
-    for p in rd.values():
-        Path(p).mkdir(parents=True, exist_ok=True)
-    cfg = copy.deepcopy(cfg); cfg["HPO"]["storage"] = cfg["HPO"]["storage"] or f"sqlite:///{(out / 'hpo.db').as_posix()}"
+    for k, p in rd.items():
+        if k != "raw":
+            Path(p).mkdir(parents=True, exist_ok=True)
+    cfg["HPO"]["storage"] = cfg["HPO"]["storage"] or f"sqlite:///{(out / 'hpo.db').as_posix()}"
     if cfg["DATASETS"]["ucf_crime"] and cfg.get("AUTO_DOWNLOAD_UCF"):
         n_ucf = download_ucf_kaggle(data / "ucf_crime", cfg["UCF_KAGGLE"], log); log(f"S2 UCF-Crime videos available: {n_ucf}")
-    rows = build_manifest(rd["raw"], cfg); log(f"S2 manifest: {len(rows)} clips"); log(audit_table(rows).to_string())
-    pre = {r["clip_id"]: r for r in preprocess_all(rows, rd["clean"], cfg)}; rows = [dict(r, **{k: pre[r["clip_id"]][k] for k in ("clean_path", "audio_path", "status")}) for r in rows if pre.get(r["clip_id"], {}).get("status") in ("ok", "skipped")]
-    onsets = merge_onsets(tierA_onsets(rows, rd["labels"] / "extranom_T.csv" if (rd["labels"] / "extranom_T.csv").exists() else None, rd["labels"] / "team_sheet.csv" if (rd["labels"] / "team_sheet.csv").exists() else None))
-    models = Models(cfg); calib = []
-    for i, r in enumerate(rows):
-        perceive_clip(r, rd, cfg, models.c) if False else None
-    # tracking + gate calibration: gate threshold = quantile of the Algorithm 1 curves of the TRAIN clips only
-    curves = []
+    human = load_human_onsets(cfg, out, log); rows = build_manifest(rd["raw"], cfg, onset_ids={o["clip_id"] for o in human}, log=log); log(f"S2 manifest: {len(rows)} clips"); log(audit_table(rows).to_string())
+    onsets, probs = check_onsets(merge_onsets(human, tierA_onsets(rows)), rows)
+    for p in probs:
+        log("  S4 check: " + p)
+    if cfg["LABEL_SCOPE"] == "known":
+        rows = [r for r in rows if r["klass"] == "normal" or r["clip_id"] in onsets]
+    table = [dict(clip_id=r["clip_id"], dataset=r["dataset"], category=r["category"], klass=r["klass"], T_e=onsets.get(r["clip_id"], {}).get("T_e"), source=onsets.get(r["clip_id"], {}).get("source"), duration_s=r["duration_s"], error=r["error"], path=r["path"]) for r in rows]
+    _write_csv(rd["run"] / "tables" / "clips_used.csv", table) if (rd["run"] / "tables").mkdir(parents=True, exist_ok=True) is None else None
+    log(f"S4 clips with a confirmed start time: {sum(t['T_e'] is not None for t in table)} (" + ", ".join(f"{k} {v}" for k, v in sorted(collections.Counter(t['dataset'] for t in table if t['T_e'] is not None).items())) + f"); Normal clips: {sum(t['klass'] == 'normal' for t in table)}")
+    log(f"S3 found from earlier runs (read only): {attach_reuse(rows, cfg)}")
+    if prepare_only:
+        return table
+    pre = {r["clip_id"]: r for r in preprocess_all(rows, rd["clean"], cfg)}
     for r in rows:
-        tp = Path(rd["perception"]) / r["dataset"] / f"{r['clip_id']}_tracks.npz"
-        if not tp.exists():
-            t = track_clip(r["clean_path"], cfg, rd["work"]); tp.parent.mkdir(parents=True, exist_ok=True); np.savez_compressed(tp, **t)
-        if r.get("split") != "test":
+        if pre[r["clip_id"]]["status"] == "failed":
+            log(f"  S3 failed {r['clip_id']}: {pre[r['clip_id']]['error']}")
+    rows = [dict(r, clean_duration_s=pre[r["clip_id"]].get("duration_s"), **{k: pre[r["clip_id"]][k] for k in ("clean_path", "audio_path", "status")}) for r in rows if pre[r["clip_id"]]["status"] != "failed"]
+    log(f"S3 clean clips: {dict(collections.Counter(r['status'] for r in rows))}")
+    # tracking + gate calibration: gate threshold = quantile of the Algorithm 1 curves (no labels used). 'official' leaves the test clips out; 'cv' has no fixed test set
+    models = Models(cfg); curves, how, ok = [], collections.Counter(), []
+    for i, r in enumerate(rows):
+        try:
+            tp, h = get_tracks(r, rd, cfg); how[h] += 1; ok.append(r)
+        except Exception as e:
+            log(f"  S5 skip {r['clip_id']}: {str(e)[:120]}"); continue
+        if cfg["EVAL_SPLIT"] == "cv" or r.get("split") != "test":
             with np.load(tp) as z:
                 curves.append(alg1_curve(algorithm1({k: z[k] for k in z.files}), int(z["n_frames"])))
-    models.c["gate_tau"] = calibrate_gate(curves, cfg["GATE"]["tau_quantile"]) if curves else float("inf"); log(f"S5 tracking done; gate tau {models.c['gate_tau']:.3f}")
+        if (i + 1) % 25 == 0:
+            log(f"  S5 {i + 1}/{len(rows)} {dict(how)}")
+    rows = ok; gf = out / "cache" / "gate_tau.json"
+    if gf.exists():                                                                            # fixed at the first run: the caches depend on it, also when clips are added later
+        models.c["gate_tau"] = float(json.loads(gf.read_text())["gate_tau"])
+    else:
+        models.c["gate_tau"] = float(calibrate_gate(curves, cfg["GATE"]["tau_quantile"])) if curves else float("inf"); gf.write_text(json.dumps(dict(gate_tau=models.c["gate_tau"], clips=len(curves))))
+    log(f"S5 tracking done {dict(how)}; gate tau {models.c['gate_tau']:.3f}")
     if cfg["TIERS"]["B"] and cfg["RUN"]["tierB"]:
         vlm = None
         try:
@@ -291,10 +456,12 @@ def run_pipeline(cfg, log=print):
         try:
             recs.append(build_record(r, labs[r["clip_id"]], rd, cfg, models))
         except Exception as e:
-            log(f"  skip {r['clip_id']}: {str(e)[:100]}")
+            log(f"  S6 skip {r['clip_id']}: {str(e)[:100]}")
         if (i + 1) % 25 == 0:
-            log(f"  S6 {i + 1}/{len(rows)}", flush=True) if False else log(f"  S6 {i + 1}/{len(rows)}")
+            log(f"  S6 {i + 1}/{len(rows)}")
     log("model load errors (those blocks are unavailable):", models.errors)
+    if cfg["EVAL_SPLIT"] == "cv":
+        return evaluate_cv(recs, cfg, rd["run"], log=log)
     train, val, test, note = split_records(recs, cfg); log(f"S8 split: train {len(train)}, val {len(val)}, test {len(test)} ({note})")
     return evaluate_run(train, val, test, cfg, rd["run"], log=log)
 
@@ -334,9 +501,10 @@ def _selftest_s16():
     allr = synth_records(30, 30, cfg, seed=31, S_range=(30, 40));
     for i, r in enumerate(allr):
         r["split"] = "test" if i % 5 == 0 else "train"; r["dup_group"] = f"g{i // 2}"
+    allr[4]["dup_group"] = allr[5]["dup_group"] = "shared"                                  # clip 5 is a test clip, clip 4 a training clip: a planted leak
     allr[1]["tier"] = "B"; allr[1]["split"] = "test"; allr[2]["tier"] = "B"; allr[2]["split"] = "train"
     tr, va, te, note = split_records(allr, cfg); ids = [{r["clip_id"] for r in x} for x in (tr, va, te)]
-    assert not (ids[0] & ids[1]) and not (ids[0] & ids[2]) and not (ids[1] & ids[2]) and note == "official test splits" and all(r["tier"] != "B" for r in va + te) and allr[1]["status"] == STATUS_UNKNOWN
+    assert not (ids[0] & ids[1]) and not (ids[0] & ids[2]) and not (ids[1] & ids[2]) and note.startswith("official test splits; ") and not ({r["dup_group"] for r in te} & {r["dup_group"] for r in tr + va}) and "shared" in {r["dup_group"] for r in te} and all(r["tier"] != "B" for r in va + te) and allr[1]["status"] == STATUS_UNKNOWN
     gs = [{r["dup_group"] for r in x} for x in (tr, va)]; assert not (gs[0] & gs[1]) or any(r["tier"] == "B" for r in tr)
     # evaluate_run end to end on the signal world (tiny): files written, honest fields present
     cfg2 = copy.deepcopy(cfg); cfg2.update(SEEDS=[0, 1]); cfg2["OPT"].update(epochs=12, patience=4, batch=8, lr=2e-3); cfg2["GAMMA_PRE"] = 0.0; cfg2["LOSS"].update(lambda1=0.05, lambda2=0.0); cfg2["EVAL"]["BOOTSTRAP"] = 40; cfg2["MODALITY_DROPOUT"] = 0.0
@@ -348,7 +516,66 @@ def _selftest_s16():
         assert {"metrics.json", "config.json", "MODEL_CARD.md", "baselines.csv", "slices.csv", "robustness.csv", "seed0.pt", "auc_vs_lead.png"} <= files, files
         assert "all_positive_f1" in R and R["lt_auc_ci"][1] <= R["lt"]["lt_auc"] <= R["lt_auc_ci"][2] and "style_only" in R["baselines"] and "length_only" in R["baselines"] and isinstance(R["verdict"]["claim"], str), R["verdict"]       # with ~16 matched clips the CI is wide, so "no behaviour claim" is the honest outcome here
         card = (Path(d2) / "run" / "MODEL_CARD.md").read_text(encoding="utf-8"); assert "Verdict" in card and "style_only" in card
-    return R["lt"]["lt_auc"], dict(calls)
+    # cross-validation on the same world: every clip tested exactly once, no group on both sides of a fold, files written, too few clips refused
+    seen = []; real = globals()["fit_eval"]
+    def spy(a, b, c, *k):
+        seen.append(({r["dup_group"] for r in a + b}, [r["clip_id"] for r in c], {r["dup_group"] for r in c})); return real(a, b, c, *k)
+    cfg3 = copy.deepcopy(cfg2); cfg3.update(SEEDS=[0], CV_FOLDS=3); cfg3["OPT"].update(epochs=8); rc = copy.deepcopy(recs)
+    for r in rc: r["dup_group"] = f"d{int(r['clip_id'][1:]) // 2}"
+    try:
+        globals()["fit_eval"] = spy
+        with tempfile.TemporaryDirectory() as d3:
+            Rc = evaluate_cv(rc, cfg3, Path(d3) / "run", log=lambda *a: None); files = {p.name for p in Path(d3).rglob("*") if p.is_file()}; card = (Path(d3) / "run" / "MODEL_CARD.md").read_text(encoding="utf-8")
+            assert {"metrics.json", "cv_folds.csv", "per_dataset.csv", "clips.csv", "fold0_seed0.pt"} <= files and "not the official test split" in card, files
+        assert sorted(c for _, ids_, _ in seen for c in ids_) == sorted(r["clip_id"] for r in rc) and all(not (a & c) for a, _, c in seen)
+        assert Rc["lt"]["lt_auc"] > 0.6 and "style_only" in Rc["baselines"] and {p["dataset"] for p in Rc["per_dataset"]} == {"A", "B"} and all(p["status"] == "ok" for p in Rc["per_dataset"]), (Rc["lt"], Rc["per_dataset"])
+        try:
+            evaluate_cv(rc[:3] + rc[50:60], cfg3, "unused"); raise SystemExit("S16 self-test FAILED: 3 violent clips were accepted for cross-validation")
+        except ValueError:
+            pass
+    finally:
+        globals()["fit_eval"] = real
+    return R["lt"]["lt_auc"], Rc["lt"]["lt_auc"], dict(calls)
 
-_lt16, _c16 = _selftest_s16()
-print(f"S16 OK  heavy blocks run only on gated frames and are cached (2nd call recomputes nothing); a missing model makes its block unavailable with the reason; split keeps official tests and Tier B out of val/test; end-to-end evaluate_run on the signal world: LT-AUC {_lt16:.2f}, files + model card written")
+
+def _selftest_s16_shared_drive():
+    """A fake shared drive laid out like the real one: earlier results must be byte-identical afterwards, only our folder may change, and the clip list must be right."""
+    import tempfile
+    snap = lambda d: {str(p.relative_to(d)): (p.stat().st_mtime_ns, hashlib.sha1(p.read_bytes()).hexdigest()) for p in sorted(Path(d).rglob("*")) if p.is_file()}
+    def refused(c, word):
+        try:
+            prepare_output(c)
+        except RuntimeError as e:
+            assert word in str(e), e; return True
+        raise SystemExit(f"S16 self-test FAILED: output folder accepted: {c['RESULTS_DIR']}")
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d); V = d / "violence"; old = d / "VAW_results" / "pipelinerunfull"; cfg = copy.deepcopy(CONFIG)
+        cfg.update(DRIVE_ROOT=str(d), RESULTS_DIR="VAW_results/phase2_known_onsets", RUN_NAME="t1", LABEL_SCOPE="known", EVAL_SPLIT="cv", AUTO_DOWNLOAD_UCF=False, ONSET_FILES=["VAW_results/FYP_Annotations.csv"],
+                   REUSE=[dict(dir="VAW_results/pipelinerunfull", settings={k: copy.deepcopy(CONFIG[k]) for k in ("TARGET_FPS", "MAX_SIDE", "PERCEPTION_FPS", "YOLO", "TRACKER")})], MAX_VIDEOS=dict(extranom=None, xd_violence_train=600, xd_violence_test=800, ucf_train=600, ucf_test=290))
+        cfg["DATASETS"].update(extranom=True, ucf_crime=True, xd_violence=False); cfg["RUN"]["tierB"] = False
+        for i, f in enumerate(("ASSASSINATION/Assassination_v4 (1)", "ASSASSINATION/Assassination_v10", "CHAIN SNATCHING/Chain_Snatching_v1", "NORMAL/Normal_v5", "ucf_crime/P/Fighting/Fighting003_x264", "ucf_crime/P/Fighting/Fighting003_x264A",
+                               "ucf_crime/P/Fighting/Fighting010_x264", "ucf_crime/N/Normal_Videos_for_Event_Recognition/Normal_Videos_003_x264")):
+            _write_video(V / f"{f}.mp4", n=60, size=(64, 48), fps=30, seed=100 + i)
+        (V / "ucf_crime/Temporal_Anomaly_Annotation_for_Testing_Videos.txt").write_text("Fighting003_x264.mp4  Fighting  30 45 -1 -1\n")
+        _write_video(old / "clean/videos/extranom/Assassination_v4 (1).mp4", n=60, size=(64, 48), fps=30, seed=100); (d / "VAW_results/FYP_Annotations.csv").write_text("video name,start time\nAssassination_v4 (1),1\nAssassination_v10,50\n")
+        tk = pack_tracks(synth_rows(1, range(20), lambda f: (20.0, 20.0), lambda f: 20.0, "right"), 10.0, 64, 48, 20); (old / "cache/perception/extranom").mkdir(parents=True); np.savez_compressed(old / "cache/perception/extranom/Assassination_v4 (1)_tracks.npz", **tk)
+        before = snap(d)
+        for bad in ("VAW_results/pipelinerunfull", "VAW_results/pipelinerunfull/new", "VAW_results", "violence/out", "."):
+            assert refused(dict(cfg, RESULTS_DIR=bad), "")
+        (d / "VAW_results/someone_else").mkdir(); (d / "VAW_results/someone_else/notes.txt").write_text("x"); assert refused(dict(cfg, RESULTS_DIR="VAW_results/someone_else"), "did not make"); (d / "VAW_results/someone_else/notes.txt").unlink()
+        assert snap(d) == before, "a refused folder must be left exactly as it was"
+        msgs = []; tab = {t["clip_id"]: t for t in run_pipeline(cfg, log=lambda *a: msgs.append(" ".join(map(str, a))), prepare_only=True)}; txt = "\n".join(msgs)
+        assert {k: t["T_e"] for k, t in tab.items()} == {"Assassination_v4": 1.0, "Fighting003_x264": 1.0, "Normal_v5": None, "Normal_Videos_003_x264": None}, tab
+        assert "outside the video" in txt and "no confirmed start time" in txt and "'clean videos': 1, 'tracks': 1" in txt, txt
+        out = d / cfg["RESULTS_DIR"]; row = dict(clip_id="Assassination_v4", source_stem="Assassination_v4 (1)", dataset="extranom", path=str(V / "ASSASSINATION/Assassination_v4 (1).mp4"), duration_s=2.0, width=64, height=48, has_audio=False, error=None)
+        assert attach_reuse([row], cfg) == {"clean videos": 1, "tracks": 1} and preprocess_one(row, out / "clean", cfg)["status"] == "reused"
+        rd = dict(perception=out / "cache/perception", work=out / "work"); boom = lambda *a: (_ for _ in ()).throw(AssertionError("tracked again although tracks could be reused"))
+        assert get_tracks(row, rd, cfg, boom)[1] == "reused" and get_tracks(row, rd, cfg, boom)[1] == "cached"
+        (out / "cut.npz").write_bytes((old / "cache/perception/extranom/Assassination_v4 (1)_tracks.npz").read_bytes()[:300]); assert get_tracks(dict(row, clip_id="other", clean_path="x", reuse_tracks=str(out / "cut.npz")), rd, cfg, lambda *a: tk)[1] == "tracked", "a cut-off tracks file must not be reused"
+        c2 = copy.deepcopy(cfg); c2["YOLO"]["imgsz"] = 1280; r2 = {k: v for k, v in row.items() if not k.startswith("reuse")}; assert attach_reuse([r2], c2) == {"clean videos": 1}, "tracks made with other settings must not be reused"
+        assert refused(c2, "other values"); (out / "runs/t1").mkdir(parents=True, exist_ok=True); (out / "runs/t1/metrics.json").write_text("{}"); assert refused(cfg, "already has results"); prepare_output(dict(cfg, RUN_NAME="t2"))
+        after = snap(d); mine = str(Path(cfg["RESULTS_DIR"])); assert {k: v for k, v in after.items() if not k.startswith(mine)} == before, "a file outside our own folder changed"
+    return len(before)
+
+_lt16, _cv16, _c16 = _selftest_s16(); _nb16 = _selftest_s16_shared_drive()
+print(f"S16 OK  heavy blocks run only on gated frames and are cached (2nd call recomputes nothing); a missing model makes its block unavailable with the reason; split keeps official tests and Tier B out of val/test; end-to-end evaluate_run on the signal world: LT-AUC {_lt16:.2f}, cross-validated {_cv16:.2f}, files + model card written; fake shared drive: all {_nb16} earlier files unchanged, only our own folder written, foreign folders refused")

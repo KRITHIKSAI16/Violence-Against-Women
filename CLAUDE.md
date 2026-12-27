@@ -36,6 +36,7 @@ python colabfullpipeline/tools/build_notebook.py                  # cells/s*.py 
 VAW_SMOKE=1 python colabfullpipeline/tests/run_nb.py colabfullpipeline/VAW_full_pipeline.ipynb   # fast: run every self-test cell
 python colabfullpipeline/tests/smoke_test.py data/sample         # nbconvert on the 12 clips (CPU, <10 min)
 ```
+- Current work is on branch `phase2-work`. It writes only to `VAW_results/phase2_known_onsets/`; other Drive folders belong to the team and are read only.
 - Branch `colabfullpipeline`; the user pushes manually (do not `git push`). Commit notebook with outputs cleared. Every tunable lives in the `CONFIG` cell; self-tests use synthetic worlds with known answers. Nothing in it is a result until run on real data.
 
 ## Classification pipelines (read `docs/CLASSIFY.md` before touching them)

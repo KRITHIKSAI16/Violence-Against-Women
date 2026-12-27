@@ -67,8 +67,8 @@ def _hamming(a, b):
     return bin(a ^ b).count("1")
 
 
-def dup_groups(hashes, max_bits=4):
-    """{clip_id: group_id}: clips whose hashes differ in <= max_bits bits share a group (union-find). None hashes stay alone."""
+def dup_groups(hashes, max_bits=4, same=()):
+    """{clip_id: group_id}: clips whose hashes differ in <= max_bits bits share a group (union-find). None hashes stay alone. `same`: id pairs known to be one video."""
     ids = [k for k, h in hashes.items() if h is not None]
     parent = {k: k for k in ids}
     def find(x):
@@ -79,6 +79,9 @@ def dup_groups(hashes, max_bits=4):
         for b in range(a + 1, len(ids)):
             if _hamming(hashes[ids[a]], hashes[ids[b]]) <= max_bits:
                 parent[find(ids[a])] = find(ids[b])
+    for a, b in same:
+        if a != b and a in parent and b in parent:
+            parent[find(a)] = find(b)
     roots = {}
     out = {}
     for k in hashes:
@@ -94,10 +97,28 @@ def _videos(folder):
 
 def klass(dataset, category, cfg):
     """'violent' | 'normal' | 'other' (an anomaly that is not interpersonal violence: kept out of positives, I12)."""
-    if category in ("Normal", "NormalVideos", "Normal_Videos"):
+    if "normal" in category.lower():          # any folder name containing "normal" (Kaggle UCF mirrors name them differently)
         return "normal"
     key = dict(extranom="extranom", xd_violence="xd", ucf_crime="ucf")[dataset]
     return "violent" if category in cfg["POSITIVE_CLASSES"][key] else "other"
+
+
+EXTRANOM_CATEGORIES = ["Assassination", "Chain_Snatching", "Harassment", "Kidnapping", "Normal", "Stalking"]
+_MISSPELT = {"harrasment": "harassment", "harassement": "harassment", "harasment": "harassment", "chainsnatch": "chainsnatching"}
+_letters = lambda s: re.sub(r"[^a-z]", "", str(s).lower())
+
+
+def canonical_category(name):
+    """'CHAIN SNATCHING' / 'chain-snatching' -> 'Chain_Snatching'. Unknown names are returned unchanged (they become klass 'other' and are printed)."""
+    k = _letters(name); k = _MISSPELT.get(k, k)
+    return next((c for c in EXTRANOM_CATEGORIES if _letters(c) == k), str(name))
+
+
+def canonical_clip_id(name):
+    """'Assassination_v4 (1).mp4' / 'CHAIN SNATCHING v13' -> 'Assassination_v4' / 'Chain_Snatching_v13'; None when it is not an ExtrAnom clip name."""
+    m = re.match(r"^\s*([A-Za-z][A-Za-z _\-]*?)[ _\-]*v0*(\d+)(?!\d)", str(name), re.I)
+    cat = canonical_category(m.group(1)) if m else None
+    return f"{cat}_v{int(m.group(2))}" if cat in EXTRANOM_CATEGORIES else None
 
 
 NON_CATEGORY_DIRS = {"ucf_crime", "xd_violence", "labels", "_kaggle", "_kaggle_cache"}      # sit beside the ExtrAnom category folders inside `violence/`
@@ -109,11 +130,15 @@ def build_extranom(root, cfg):
     hp = Path(root) / "holdout_clips.txt"
     if hp.exists():
         holdout = {l.strip() for l in hp.read_text().splitlines() if l.strip() and not l.startswith("#")}
-    rows = []
+    rows, used = [], set()
     for cdir in sorted(p for p in Path(root).glob("*") if p.is_dir() and p.name not in NON_CATEGORY_DIRS and not p.name.startswith(".")):
-        for v in _videos(cdir):
-            rows.append(dict(clip_id=v.stem, dataset="extranom", category=cdir.name, path=str(v),
-                             split="test" if v.stem in holdout else "train", has_time_labels=False))
+        for v in sorted(_videos(cdir), key=lambda v: (v.stem != canonical_clip_id(v.stem), v.name)):      # an exact name wins the id over 'v4 (1)'
+            cid = canonical_clip_id(v.stem) or v.stem
+            if cid in used:                                                                                # two files with one clip number: keep both, the second under its raw name
+                cid = v.stem if v.stem not in used else f"{cdir.name}__{v.stem}"
+            used.add(cid)
+            rows.append(dict(clip_id=cid, source_stem=v.stem, dataset="extranom", category=canonical_category(cdir.name), path=str(v),
+                             split="test" if canonical_clip_id(v.stem) in holdout else "train", has_time_labels=False))
     return rows
 
 
@@ -138,6 +163,14 @@ def build_xd(root, cfg):
     return rows
 
 
+UCF_AUG = re.compile(r"^(.+_x264)A$")                      # 'Shooting008_x264A' is an altered copy of 'Shooting008_x264'
+
+
+def source_video(clip_id):
+    """The original a clip was made from: an augmented copy must always share a fold with its source."""
+    m = UCF_AUG.match(clip_id); return m.group(1) if m else clip_id
+
+
 def build_ucf(root, cfg):
     """Class = folder name. Official test list `Anomaly_Test.txt`; test temporal annotations `Abuse028_x264.mp4  Abuse  165 240 -1 -1` (30 fps frames)."""
     test = set()
@@ -152,9 +185,12 @@ def build_ucf(root, cfg):
             if len(p) >= 6:
                 iv = [(int(p[i]), int(p[i + 1])) for i in (2, 4) if int(p[i]) >= 0]
                 ann[Path(p[0]).stem] = iv
-    rows = []
+    rows, seen = [], set()
     for v in _videos(root):                               # class = the folder that directly holds the video (works for nested Kaggle layouts)
-        rows.append(dict(clip_id=v.stem, dataset="ucf_crime", category=v.parent.name, path=str(v),
+        if v.stem in seen or (UCF_AUG.match(v.stem) and not cfg.get("UCF_AUGMENTED")):       # the same video in a second folder / an altered copy of another video
+            continue
+        seen.add(v.stem)
+        rows.append(dict(clip_id=v.stem, source_stem=v.stem, dataset="ucf_crime", category=v.parent.name, path=str(v),
                          split="test" if v.stem in test else "train", has_time_labels=v.stem in ann, frame_intervals=ann.get(v.stem)))
     return rows
 
@@ -214,20 +250,39 @@ def extranom_missing_normal(rows):
                 normal_share=round(cnt.get("Normal", 0) / max(tot, 1), 3))
 
 
-def build_manifest(raw_root, cfg, probe=True):
-    """`raw_root` = DRIVE_ROOT/DATA_DIR (the `violence` folder)."""
+def select_known(rows, onset_ids):
+    """LABEL_SCOPE 'known': Normal clips + violent clips with a dataset annotation or a human start time. Returns (kept rows, {(dataset, reason): dropped})."""
+    kept, dropped = [], collections.Counter()
+    for r in rows:
+        if r["klass"] == "normal" or (r["klass"] == "violent" and (r.get("frame_intervals") or r["clip_id"] in onset_ids)):
+            kept.append(r)
+        else:
+            dropped[(r["dataset"], "violent, no confirmed start time" if r["klass"] == "violent" else f"not interpersonal violence ({r['category']})")] += 1
+    return kept, dict(dropped)
+
+
+def build_manifest(raw_root, cfg, probe=True, onset_ids=None, log=print):
+    """`raw_root` = DRIVE_ROOT/DATA_DIR (the `violence` folder). `onset_ids`: clip ids with a human start time (used by LABEL_SCOPE 'known')."""
     raw_root = Path(raw_root); rows = []
     if cfg["DATASETS"]["extranom"]: rows += build_extranom(raw_root, cfg)
     if cfg["DATASETS"]["xd_violence"]: rows += build_xd(raw_root / "xd_violence", cfg)
     if cfg["DATASETS"]["ucf_crime"]: rows += build_ucf(raw_root / "ucf_crime", cfg)
-    rows = cap_per_split(rows, cfg)
     for r in rows:
         r["klass"] = klass(r["dataset"], r["category"], cfg)
+    odd = sorted({r["category"] for r in rows if r["dataset"] == "extranom" and r["category"] not in EXTRANOM_CATEGORIES})
+    if odd:
+        log(f"S2 WARNING: unknown category folders {odd}: their clips are not used as violent or normal")
+    if cfg.get("LABEL_SCOPE") == "known":
+        rows, dropped = select_known(rows, set(onset_ids or ()))
+        for (ds, why), n in sorted(dropped.items()):
+            log(f"S2 left out: {n} {ds} clips, {why}")
+    rows = cap_per_split(rows, cfg)
+    for r in rows:
         if probe:
             r.update(probe_video(r["path"]))
     if probe:
         hs = {r["clip_id"]: dhash64(r["path"]) if not r.get("error") else None for r in rows}
-        g = dup_groups(hs)
+        g = dup_groups(hs, same=[(r["clip_id"], source_video(r["clip_id"])) for r in rows])
         for r in rows:
             r["dup_group"] = f"{r['dataset']}:{g[r['clip_id']]}"
     return rows
@@ -259,7 +314,8 @@ def _write_video(path, n=20, size=(64, 48), fps=10, seed=0, text_shift=0):
 
 def _selftest_s2():
     import tempfile
-    cfg = copy.deepcopy(CONFIG); cfg["DATASETS"].update(extranom=True, xd_violence=True, ucf_crime=True)
+    cfg = copy.deepcopy(CONFIG); cfg["DATASETS"].update(extranom=True, xd_violence=True, ucf_crime=True); cfg["LABEL_SCOPE"] = "all"; cfg["UCF_AUGMENTED"] = False
+    cfg["MAX_VIDEOS"] = dict(extranom=None, xd_violence_train=600, xd_violence_test=800, ucf_train=600, ucf_test=290)     # the test must not depend on the caps you set for a real run
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         for i, (cat, n) in enumerate([("Normal", 3), ("Stalking", 2), ("Harassment", 2)]):
@@ -287,6 +343,25 @@ def _selftest_s2():
         capped = cap_per_split(rows, cfg2)           # the cap is per split; Normal_v1 is in the built-in holdout list so it is a test clip
         assert sum(r["dataset"] == "extranom" and r["split"] == "train" for r in capped) == 4
         assert sum(r["dataset"] == "extranom" and r["split"] == "test" for r in capped) == 1
+    # names as they really are on the shared drive: upper case, spaces, '(1)' copies, augmented UCF copies, other UCF classes
+    assert [canonical_category(c) for c in ("CHAIN SNATCHING", "HARASSMENT", "chain-snatching", "NORMAL", "Misc")] == ["Chain_Snatching", "Harassment", "Chain_Snatching", "Normal", "Misc"]
+    assert canonical_clip_id("Assassination_v4 (1)") == "Assassination_v4" and canonical_clip_id("CHAIN SNATCHING v013.mp4") == "Chain_Snatching_v13" and canonical_clip_id("Fighting003_x264") is None
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d); touch = lambda p: (p.parent.mkdir(parents=True, exist_ok=True), p.write_bytes(b""))
+        for f in ("ASSASSINATION/Assassination_v4 (1).mp4", "ASSASSINATION/Assassination_v11.mp4", "CHAIN SNATCHING/Chain_Snatching_v1.mp4", "CHAIN SNATCHING/Chain_Snatching_v1 (1).mp4",
+                  "NORMAL/Normal_v5.mp4", "ucf_crime/P/Fighting/Fighting003_x264.mp4", "ucf_crime/Aug/Fighting/Fighting003_x264A.mp4", "ucf_crime/All/Fighting/Fighting003_x264.mp4",
+                  "ucf_crime/P/Fighting/Fighting009_x264.mp4", "ucf_crime/P/Arson/Arson001_x264.mp4", "ucf_crime/N/Normal_Videos_for_Event_Recognition/Normal_Videos_003_x264.mp4"):
+            touch(d / f)
+        (d / "ucf_crime/Temporal_Anomaly_Annotation_for_Testing_Videos.txt").write_text("Fighting003_x264.mp4  Fighting  60 90 -1 -1\nArson001_x264.mp4  Arson  60 90 -1 -1\n")
+        c3 = copy.deepcopy(cfg); c3["DATASETS"]["xd_violence"] = False; quiet = lambda *a: None
+        al = {r["clip_id"]: r for r in build_manifest(d, c3, probe=False, log=quiet)}
+        assert sorted(k for k, r in al.items() if r["dataset"] == "extranom" and r["klass"] == "violent") == ["Assassination_v11", "Assassination_v4", "Chain_Snatching_v1", "Chain_Snatching_v1 (1)"], sorted(al)
+        assert al["Assassination_v4"]["split"] == "test" and al["Assassination_v4"]["source_stem"] == "Assassination_v4 (1)" and al["Normal_v5"]["klass"] == "normal"
+        assert "Fighting003_x264A" not in al and al["Normal_Videos_003_x264"]["klass"] == "normal" and al["Arson001_x264"]["klass"] == "other" and len(al) == 9, sorted(al)
+        c3["LABEL_SCOPE"] = "known"; kn = {r["clip_id"] for r in build_manifest(d, c3, probe=False, onset_ids={"Assassination_v4"}, log=quiet)}
+        assert kn == {"Assassination_v4", "Normal_v5", "Fighting003_x264", "Normal_Videos_003_x264"}, kn
+    g = dup_groups({"Shooting008_x264": 0, "Shooting008_x264A": 2**40 - 1, "x": 2**64 - 1}, same=[("Shooting008_x264A", "Shooting008_x264")])
+    assert g["Shooting008_x264"] == g["Shooting008_x264A"] != g["x"], "an altered copy must share its source's group even when the frames look different"
     # the repo's counts reproduce the missing-Normal finding (I2)
     fake = [dict(dataset="extranom", category=c) for c, n in EXTRANOM_REPO_COUNTS.items() for _ in range(n)]
     m = extranom_missing_normal(fake)
@@ -296,4 +371,4 @@ def _selftest_s2():
 _aud, _miss = _selftest_s2()
 print(_aud.to_string(index=False))
 print(f"S2 OK  ExtrAnom repo counts -> total {_miss['total']}, Normal {_miss['normal']} ({100*_miss['normal_share']:.0f}%), "
-      f"~{_miss['missing_normal']} Normal clips missing vs the paper (I2); cars / explosions excluded from positives")
+      f"~{_miss['missing_normal']} Normal clips missing vs the paper (I2); cars / explosions excluded from positives; real drive folder names, '(1)' copies and augmented copies handled")

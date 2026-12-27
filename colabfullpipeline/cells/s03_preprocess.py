@@ -40,6 +40,15 @@ def _reencode_cv2(src, dst, fps_out, size):
     wr.release(); cap.release()
 
 
+def reusable_video(path, row):
+    """An earlier run's clean clip is usable when it opens and is as long as the source (a cut-off file is not)."""
+    p = Path(path)
+    if not p.exists() or p.stat().st_size == 0:
+        return False
+    q = probe_video(p); src = row.get("duration_s")
+    return not q["error"] and bool(q["duration_s"]) and (not src or abs(q["duration_s"] - src) <= max(0.5, 0.02 * src))
+
+
 def preprocess_one(row, out_dir, cfg):
     """Re-encode one clip (+ audio). Returns a result dict with status ok / skipped / failed; never raises."""
     out_dir = Path(out_dir); vid = out_dir / "videos" / row["dataset"] / f"{row['clip_id']}.mp4"
@@ -51,17 +60,21 @@ def preprocess_one(row, out_dir, cfg):
         vid.parent.mkdir(parents=True, exist_ok=True)
         w, h = row.get("width") or 640, row.get("height") or 480
         size = target_size(w, h, cfg["MAX_SIDE"])
+        old = row.get("reuse_video")
         if vid.exists() and vid.stat().st_size > 0:
             res["status"] = "skipped"
+        elif old and reusable_video(old, row):
+            vid = Path(old); res.update(status="reused", clean_path=str(vid))             # read in place from an earlier run's folder, never written
         elif HAS_FFMPEG:
             cmd = ["ffmpeg", "-y", "-v", "error", "-i", row["path"], "-vf", f"fps={cfg['TARGET_FPS']},scale={size[0]}:{size[1]}", "-an",
-                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", str(vid)]
+                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", str(vid.with_suffix(".part.mp4"))]
             r = subprocess.run(cmd, capture_output=True, text=True)
-            if r.returncode != 0 or not vid.exists():
+            if r.returncode != 0 or not vid.with_suffix(".part.mp4").exists():
                 raise ValueError("ffmpeg: " + r.stderr.strip()[-120:])
+            os.replace(vid.with_suffix(".part.mp4"), vid)                                  # a dropped session never leaves a half-written clip under the final name
         else:
             _reencode_cv2(row["path"], vid, cfg["TARGET_FPS"], size)
-        if HAS_FFMPEG and row.get("has_audio") is not False:
+        if HAS_FFMPEG and row.get("has_audio") is not False and cfg.get("BLOCKS", {}).get("audio", True):
             aud.parent.mkdir(parents=True, exist_ok=True)
             if not aud.exists():
                 r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", row["path"], "-vn", "-ac", "1", "-ar", "16000", str(aud)], capture_output=True, text=True)
@@ -102,6 +115,10 @@ def _selftest_s3():
         assert max(a["width"], a["height"]) == 640 and a["width"] % 2 == 0 and a["height"] % 2 == 0, (a["width"], a["height"])
         assert abs(a["frame_count"] - 60) <= 2, a["frame_count"]                      # 2 s * 30 fps
         assert res["bad"]["status"] == "failed" and res["bad"]["error"], res["bad"]   # corrupt file recorded, not raised
+        before = Path(a["clean_path"]).read_bytes(); reuse = preprocess_one(dict(rows[0], reuse_video=a["clean_path"]), d / "clean2", cfg)
+        assert reuse["status"] == "reused" and reuse["clean_path"] == a["clean_path"] and not list((d / "clean2").rglob("*.mp4")) and Path(a["clean_path"]).read_bytes() == before
+        assert preprocess_one(dict(rows[0], reuse_video=str(d / "bad.mp4")), d / "clean3", cfg)["status"] == "ok", "an unreadable old clip is made again, in our own folder"
+        assert not reusable_video(a["clean_path"], dict(duration_s=9.0)), "a cut-off old clip must not be reused"
         again = preprocess_one(rows[0], d / "clean", cfg)
         assert again["status"] == "skipped", "second run must reuse the output"
     assert target_size(300, 200, 640) == (300, 200), "never upscale"

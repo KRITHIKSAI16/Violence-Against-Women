@@ -9,21 +9,27 @@ The notebook is **built from** `cells/s*.py` by `python tools/build_notebook.py`
   all losses, training, early stopping, checkpoint reload, Lead-Time AUC and calibration (hand-computed answers), ablations, fairness slices, gender mask/flip test, robustness, streaming (identical to offline),
   the alert video that ends before the act, export + model card, and the driver glue with fake models.
 * **Not run here (needs weights, a GPU or the datasets):** YOLO pose tracking, COCO / weapon detectors, SegFormer and Depth Anything, PANNs / AST, InternVideo2 / V-JEPA 2 / X-CLIP, Qwen2.5-VL, CLIP presentation estimator,
-  real XD-Violence / UCF-Crime / ExtrAnom files, the 12 sample clips, ffmpeg. Their code is written; expect first-run fixes (a loader, a key name). **No experiment has been run; nothing here is a result.**
+  real XD-Violence / UCF-Crime / ExtrAnom files, the 12 sample clips, ffmpeg. Their code is written; expect first-run fixes (a loader, a key name). **Preprocessing and part of tracking ran on real data on 2026-12-21; nothing has been trained on real data, so nothing here is a result.**
 
 ## How to run
 1. Colab: Runtime > T4 GPU. Open the notebook, run S0 to S16 (they are self-tests, a few minutes, no data needed).
 2. Data lives on the shared drive `VAW` (`DRIVE_ROOT=/content/drive/Shareddrives/VAW`): videos in `violence/` (the six ExtrAnom category folders directly inside it, Normal included, plus optional `holdout_clips.txt`, optional `xd_violence/`).
-   `violence/ucf_crime/` is filled **automatically** from the Kaggle mirror `minhajuddinmeraj/anomalydetectiondatasetucf` at the start of S17 (needs Colab secrets `KAGGLE_USERNAME` and `KAGGLE_KEY`; skipped when videos are already there; verify file counts in the S2 audit).
-   Optional labels: `VAW_results/pipelinerunfull/labels/extranom_T.csv` (`clip_id,T_e`), `team_sheet.csv` there too.
-3. Edit `CONFIG` (S1), then in S17 set `RUN_FULL = True` (or `VAW_RUN=1`). Every per-clip output is cached on Drive and skipped on rerun: a dropped session resumes where it stopped.
+   `violence/ucf_crime/` is already there (`AUTO_DOWNLOAD_UCF=True` would fetch it from Kaggle).
+   Start times: `VAW_results/FYP_Annotations.csv` and UCF-Crime's own annotation file are read automatically. **To add more**, put any csv / xlsx with a video-name and a start-time (seconds) column in
+   `VAW_results/phase2_known_onsets/labels/`. Bad rows are printed, not guessed. Add only times a person checked.
+3. In S17 set `CHECK_DATA = True` first (no GPU): it prints every clip and start time that would be used. If the list is right, set `RUN_FULL = True` (or `VAW_RUN=1`) on a T4 GPU. Every per-clip output is cached on Drive and skipped on rerun: a dropped session resumes where it stopped.
 4. Smoke test: `python tests/smoke_test.py data/sample` (nbconvert, CPU, <10 min budget; pass no argument to run only the self-tests).
-5. Results: `VAW/VAW_results/pipelinerunfull/runs/<RUN_NAME>/` (`config.json`, `config.hash`, `metrics.json`, `tables/*.csv`, `figures/*.png`, `MODEL_CARD.md`, `ckpt/`).
+5. Results: `VAW/VAW_results/phase2_known_onsets/runs/<RUN_NAME>/` (`config.json`, `config.hash`, `metrics.json`, `tables/*.csv`, `figures/*.png`, `MODEL_CARD.md`, `ckpt/`).
+
+## Rules on the shared drive
+The notebook refuses to write into the data folder, an earlier run's folder, or any non-empty folder it did not create, and it refuses a `RUN_NAME` that already has results. Use a new `RUN_NAME` per experiment;
+use a new `RESULTS_DIR` when you change perception settings or blocks. The older `VAW_full_pipeline_fixed.ipynb` in the repo root does **not** have these protections: do not run it.
 
 ## Drive layout
 ```
 VAW/ violence/ <6 category folders>/  ucf_crime/  [xd_violence/]  [holdout_clips.txt]      <- inputs (read only)
-     VAW_results/pipelinerunfull/ clean/{videos,audio_16k}/   labels/
+     VAW_results/pipelinerunfull/   earlier run: read only (its clean videos and tracks are reused)
+     VAW_results/phase2_known_onsets/   the ONLY folder this notebook writes: clean/{videos,audio_16k}/   labels/
           cache/perception/<ds>/<clip>_tracks.npz, <clip>_extras.pkl   cache/features/<ds>/<clip>_steps.npz
           runs/<RUN_NAME>/...   hpo.db   work/
 ```

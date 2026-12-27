@@ -87,7 +87,11 @@ def test_cross_validate_signal_noise_and_fusions():
     res = ccv.cross_validate(methods, d, np.arange(len(d.y)), CV)
     auc = {k: M.score_metrics(d.y, v["proba"])["auc"] for k, v in res.items()}
     assert auc["sig"] > 0.9 and auc["txt"] > 0.7 and auc["late"] > 0.9 and auc["stack"] > 0.9 and auc["early"] > 0.85
-    assert 0.25 < auc["noise"] < 0.75                                          # no signal, no leak: chance level
+    noise = [auc["noise"]]                                                     # no signal, no leak: chance level ON AVERAGE (one set of 60 clips scatters by about 0.11)
+    for seed in range(1, 12):
+        dn = _toy(seed=seed)
+        noise.append(M.score_metrics(dn.y, ccv.cross_validate([ccv.Method("noise", "single", ["noise"])], dn, np.arange(60), CV)["noise"]["proba"])["auc"])
+    assert abs(np.mean(noise) - 0.5) < 0.1
     for v in res.values():
         assert v["proba"].shape == (60,) and set(np.unique(v["pred"])) <= {0, 1} and len(v["auc_per_repeat"]) == 3
     acc = M.threshold_metrics(d.y, res["sig"]["pred"])["accuracy"]

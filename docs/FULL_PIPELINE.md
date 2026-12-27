@@ -1,7 +1,7 @@
 # Full pipeline (Phase II): `colabfullpipeline/`
 
 One self-contained notebook, `colabfullpipeline/VAW_full_pipeline.ipynb`, built from `colabfullpipeline/cells/s*.py` (`tools/build_notebook.py`). Spec: `colabfullpipeline/SPEC.md`. How to run and what fits on Colab: `colabfullpipeline/README.md`.
-**Status: no experiment has been run on real data. Everything below the self-tests is untested code until it is run on a GPU with the datasets.**
+**Status: one real run (2026-12-21) got through preprocessing and part of tracking; nothing has been trained or evaluated on real data. See `docs/STATUS_REPORT.md` section 11.**
 
 ## Architecture (spec module map to notebook sections)
 | Spec | Section | What it does |

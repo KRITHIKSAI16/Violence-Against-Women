@@ -1,16 +1,19 @@
 # %% [markdown]
 # ## S1. CONFIG
 #
-# **BEFORE RUNNING THIS CELL, CHECK: SMOKE=False. DRIVE_ROOT="/content/drive/Shareddrives/VAW" (THE MOUNTED SHARED DRIVE). DATA_DIR="violence" (VIDEOS). RESULTS_DIR="VAW_results/pipelinerunfull" (ALL OUTPUTS OF THIS RUN). RUN_NAME (CHANGE IT FOR EVERY NEW EXPERIMENT SO NOTHING IS OVERWRITTEN). DATASETS: SET xd_violence=True ONLY IF YOU PUT IT IN violence/xd_violence. BLOCKS: SET weapon=False UNLESS YOU HAVE FINE-TUNED WEIGHTS AND SET WEAPON.weights TO THEIR PATH. MAX_VIDEOS: LOWER IT FOR A FIRST RUN.**
+# **BEFORE RUNNING THIS CELL, CHECK: SMOKE=False. DRIVE_ROOT="/content/drive/Shareddrives/VAW" (THE MOUNTED SHARED DRIVE). DATA_DIR="violence" (VIDEOS). RESULTS_DIR="VAW_results/phase2_known_onsets" (ALL OUTPUTS OF THIS RUN; ITS OWN FOLDER, NOTHING ELSE ON THE SHARED DRIVE IS WRITTEN). RUN_NAME (CHANGE IT FOR EVERY NEW EXPERIMENT SO NOTHING IS OVERWRITTEN). DATASETS: SET xd_violence=True ONLY IF YOU PUT IT IN violence/xd_violence. LABEL_SCOPE="known" USES ONLY CLIPS WHOSE VIOLENCE START TIME IS CONFIRMED, PLUS NORMAL CLIPS. BLOCKS: weapon STAYS False UNTIL YOU HAVE FINE-TUNED WEIGHTS IN WEAPON.weights. MAX_VIDEOS: LOWER IT FOR A FIRST RUN.**
 # *Why:* all tunable values live in one dict so a run is described by one JSON and one hash. `validate_config` rejects impossible
 # or contradictory settings before any expensive step starts. Edit only this cell to run another experiment.
 
 # %%
 CONFIG = dict(
   # run
-  RUN_NAME="run_001", SMOKE=False, SEEDS=[0, 1, 2, 3, 4], DRIVE_ROOT="/content/drive/Shareddrives/VAW",
-  DATA_DIR="violence", RESULTS_DIR="VAW_results/pipelinerunfull",   # videos: DRIVE_ROOT/DATA_DIR ; every output of this run: DRIVE_ROOT/RESULTS_DIR
-  AUTO_DOWNLOAD_UCF=True, UCF_KAGGLE="minhajuddinmeraj/anomalydetectiondatasetucf",   # the driver downloads UCF-Crime into DATA_DIR/ucf_crime when it has no videos yet
+  RUN_NAME="known_v1", SMOKE=False, SEEDS=[0, 1, 2, 3, 4], DRIVE_ROOT="/content/drive/Shareddrives/VAW",
+  DATA_DIR="violence", RESULTS_DIR="VAW_results/phase2_known_onsets",   # videos: DRIVE_ROOT/DATA_DIR (read only) ; every output of this run: DRIVE_ROOT/RESULTS_DIR
+  # folders of earlier runs whose clean videos and tracks may be READ (never written). Tracks are reused only when `settings` equals this CONFIG.
+  REUSE=[dict(dir="VAW_results/pipelinerunfull", settings=dict(TARGET_FPS=30, MAX_SIDE=640, PERCEPTION_FPS=10, YOLO=dict(model="yolov8n-pose.pt", imgsz=640, conf=0.1),
+              TRACKER=dict(name="bytetrack", buffer=60, stitch_gap=45, stitch_dist=1.5)))],
+  AUTO_DOWNLOAD_UCF=False, UCF_KAGGLE="minhajuddinmeraj/anomalydetectiondatasetucf",   # True: download UCF-Crime into DATA_DIR/ucf_crime when it has no videos (writes to the shared data folder)
 
   # data
   DATASETS=dict(extranom=True, xd_violence=False, ucf_crime=True, rwf2000=False),   # xd_violence: set True only if you put it in DATA_DIR/xd_violence
@@ -19,8 +22,12 @@ CONFIG = dict(
       xd=["Abuse", "Fighting", "Riot", "Shooting"],
       ucf=["Abuse", "Assault", "Fighting", "Robbery", "Shooting"],
       extranom=["Assassination", "Chain_Snatching", "Harassment", "Kidnapping", "Stalking"]),
+  UCF_AUGMENTED=False,      # the Kaggle mirror also holds altered copies (`..._x264A.mp4`) of its own videos, test videos included: False leaves them out (leakage)
   TARGET_FPS=30, MAX_SIDE=640, NORMAL_MAX_S=45,
   # labels
+  LABEL_SCOPE="known",      # "known": violent clips with a confirmed (Tier A) start time + Normal clips only ; "all": every clip, the rest unlabeled or Tier B
+  ONSET_FILES=["VAW_results/FYP_Annotations.csv"],   # human start times under DRIVE_ROOT (csv / xlsx: video name, start time in s); add more here or drop them in RESULTS_DIR/labels/
+  EVAL_SPLIT="cv", CV_FOLDS=5,                        # "cv": grouped cross-validation over all labeled clips ; "official": the datasets' own test lists
   HORIZONS=[2, 5, 10], STEP_S=0.5, TIERS=dict(A=True, B=True), W_TIER_B=0.5, TIERB_AGREE_S=1.5,
   VLM=dict(name="Qwen2.5-VL-3B", quant="fp16", fps=1, window_s=10),
   # perception
@@ -30,7 +37,7 @@ CONFIG = dict(
   VIDEO_WIN_S=1.6,
   # blocks
   BLOCKS=dict(track_pose=True, alg1=True, ground_meters=True, camera=True, pose_rel=True, follow=True,
-              scene=True, vehicle_obj=True, weapon=True, audio=True, arousal_pose=True,
+              scene=True, vehicle_obj=True, weapon=False, audio=False, arousal_pose=True,
               isolation_crowd=True, time_light=True, target_reaction=True, persistence_escalation=True,
               group_size=True, gender_dyad=False, face_expr=False, text_caption=False, crime_prior=False),
   WEAPON=dict(model="yolov8s", weights=None, tile=True, tile_px=320, wrist_crop=True, conf=0.25),   # weights: path of YOUR fine-tuned gun/knife detector
@@ -55,7 +62,7 @@ CONFIG = dict(
   ALERT=dict(K=2, N=3, cooldown_s=10, FA_PER_HOUR_BUDGET=1.0),
   EVAL=dict(LT_GRID=list(range(0, 11)), L_MAX=10, BOOTSTRAP=2000, CALIBRATION="platt", N_BLOCK_BASELINES=None),   # N_BLOCK_BASELINES: None = one per-block baseline for every enabled block, or an int cap (first N in BLOCKS order)   # "temperature" = spec default; "platt" adds a bias that repairs the base-rate shift of balanced training
   # run extras (S16): which optional analyses the full run executes
-  RUN=dict(ablations=False, cross_dataset=True, robustness=True, slices=True, latency=True, tierB=True),
+  RUN=dict(ablations=False, cross_dataset=True, robustness=True, slices=True, latency=True, tierB=False),
   # hpo
   HPO=dict(on=False, trials=100, study="vaw_hpo", storage=None),   # None -> sqlite file inside the results folder (set by the driver)
 )
@@ -65,7 +72,8 @@ _CHOICES = dict(
     ENCODER=["mlp_pool", "gcn", "gat", "graphsage", "edge_mlp"],
     ATTN_TYPE=["proposal", "causal_transformer", "gru", "uniform_mean"],
     HEAD_TYPE=["horizon", "hazard"], TIME_ENC=["none", "sin", "learned"],
-    PRIOR_MODE=["off", "low", "medium", "high", "table"])
+    PRIOR_MODE=["off", "low", "medium", "high", "table"],
+    LABEL_SCOPE=["known", "all"], EVAL_SPLIT=["cv", "official"])
 _CF_TYPES = ["adjacent_swap", "reverse_window", "shuffle_predicates", "drop_precursor", "splice_other_clip"]
 _YOLO_OK = ("yolov8", "yolo11", "yolo26")
 
@@ -95,6 +103,9 @@ def validate_config(c):
     need(c["TIERB_AGREE_S"] > 0, "TIERB_AGREE_S > 0")
     need(c["GAMMA_PRE"] >= 0, "GAMMA_PRE >= 0")
     need(any(c["DATASETS"].values()), "enable at least one dataset")
+    need(isinstance(c["CV_FOLDS"], int) and c["CV_FOLDS"] >= 2, "CV_FOLDS must be an int >= 2")
+    need(c["LABEL_SCOPE"] != "known" or not c["RUN"]["tierB"], "LABEL_SCOPE='known' uses confirmed start times only: set RUN.tierB=False")
+    need(all(Path(r["dir"]) != Path(c["RESULTS_DIR"]) for r in c["REUSE"]), "RESULTS_DIR must not be one of the REUSE folders (they are read only)")
     need(not c["DATASETS"].get("rwf2000") or True, "")
     L = c["LOSS"]
     need(L["task"] in ("bce", "focal"), "LOSS.task must be bce or focal")
@@ -144,6 +155,7 @@ def apply_smoke(c):
     c["EVAL"]["BOOTSTRAP"] = 50
     c["HPO"].update(on=False, trials=2)
     c["DATASETS"].update(xd_violence=False, ucf_crime=False)
+    c.update(LABEL_SCOPE="all", EVAL_SPLIT="official", REUSE=[], ONSET_FILES=[])          # the 12 sample clips have no confirmed start times
     c["BLOCKS"].update(weapon=False, audio=False, scene=False, vehicle_obj=False)
     return c
 
@@ -155,7 +167,8 @@ validate_config(CONFIG)
 CFG_HASH = config_hash(CONFIG)
 
 # ---- self-test: invalid configs must raise ----
-for bad in [dict(ENCODER="nope"), dict(HORIZONS=[5, 2]), dict(STEP_S=3.0), dict(D_MODEL=30, N_HEADS=4), dict(PRIOR_MODE="high")]:
+for bad in [dict(ENCODER="nope"), dict(HORIZONS=[5, 2]), dict(STEP_S=3.0), dict(D_MODEL=30, N_HEADS=4), dict(PRIOR_MODE="high"), dict(LABEL_SCOPE="maybe"),
+            dict(REUSE=[dict(dir=CONFIG["RESULTS_DIR"], settings={})])]:
     c2 = copy.deepcopy(CONFIG); c2.update(bad)
     try:
         validate_config(c2); raise SystemExit(f"S1 self-test FAILED: {bad} was accepted")

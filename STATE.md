@@ -3,7 +3,7 @@
 Live status. `PROJECT_BRIEF.md` = stable scope/spec. `docs/STATUS_REPORT.md` = readable summary with all results and the decisions log (share this with the team).
 `docs/ARCHITECTURE.md` = how it is built and every file format. `docs/VERIFY_CONTEXT.md` = how to check every output.
 
-Last updated: 2026-12-10 (colabfullpipeline added on branch `colabfullpipeline`, not pushed).  Code: everything below is committed and pushed to `origin/main`; `python -m pytest -q` passes (178 tests).
+Last updated: 2026-12-27 (Phase II data and label fixes on branch `phase2-work`; see `docs/STATUS_REPORT.md` section 11).  Code: everything below is committed and pushed to `origin/main`; `python -m pytest -q` passes (178 tests).
 
 ---
 
@@ -24,10 +24,10 @@ Last updated: 2026-12-10 (colabfullpipeline added on branch `colabfullpipeline`,
 | Annotation benchmark (`benchmark.py`) | **built, tested; waiting for the team's annotations** | the step that gives real precision / recall |
 | M3–M7 | covered by `windows.py` / `learn.py` + the benchmark | no separate M3 module |
 | colab2 curated flow (`src/curated/`, `colab2/`, `docs/CURATED.md`) | **built, tested** | clips trimmed at human start time T; separate from Phase 1 |
-| Classifiers `colabclasstrim` / `colabclassfull` (`src/classcommon|classtrim|classfull/`, `configs/classify.yaml`, `docs/CLASSIFY.md`) | **built, 59 tests; not yet run on Colab/GPU** | violent vs non-violent; trim = last 3 s of colab2 clips, full = whole videos; per-block models + fusion, nested grouped CV, style/length shortcut baselines; optional Layer B captions (Qwen3-VL) |
+| Classifiers `colabclasstrim` / `colabclassfull` (`src/classcommon|classtrim|classfull/`, `configs/classify.yaml`, `docs/CLASSIFY.md`) | **built, tested; `classfull` run on Colab (229 clips): best model AUC 0.904, but style alone 0.980, so no behaviour claim** | violent vs non-violent; trim = last 3 s of colab2 clips, full = whole videos; per-block models + fusion, nested grouped CV, style/length shortcut baselines; optional Layer B captions (Qwen3-VL) |
 | Phase II (M10–M13) | not started, by design | |
 
-| colabfullpipeline (Phase II) | spec written 2026-12-09; notebook S0-S17 built and self-tested on synthetic worlds (CPU); **GPU / real-data stages never run** | branch `colabfullpipeline`, see `colabfullpipeline/README.md`, `docs/FULL_PIPELINE.md` |
+| colabfullpipeline (Phase II) | spec written 2026-12-09; notebook S0-S17 built and self-tested on synthetic worlds (CPU); **first real run (2026-12-21) stopped during tracking, no training, no result**. Fixed 2026-12-27 on `phase2-work`: ExtrAnom class names, label merge, augmented-copy leakage, own output folder, confirmed-onset mode with 5-fold CV. Next: `CHECK_DATA=True`, then the GPU run | branch `phase2-work`, see `colabfullpipeline/README.md`, `docs/FULL_PIPELINE.md` |
 
 ## What to do next (in order)
 

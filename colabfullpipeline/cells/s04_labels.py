@@ -1,7 +1,7 @@
 # %% [markdown]
 # ## S4. Labels: tiers, onsets, horizon targets (module M3)
 #
-# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE. FOR REAL ONSET TIMES PUT labels/extranom_T.csv (clip_id,T_e) IN VAW/VAW_results/pipelinerunfull/labels/ BEFORE S17.**
+# **BEFORE RUNNING THIS CELL: NOTHING TO CHANGE. START TIMES COME FROM ONSET_FILES IN S1. TO ADD MORE, PUT ANY CSV / XLSX (video name, start time) IN VAW/VAW_results/phase2_known_onsets/labels/ BEFORE S17.**
 # *Why:* the whole task is "will violence begin within h seconds?". That needs an onset time T_e per clip.
 # **Tier A** = human or dataset-provided (ExtrAnom colab2 start times, UCF-Crime / XD-Violence test annotations, team sheets): used for evaluation and training, weight 1.
 # **Tier B** = pseudo-onsets (a signal change-point checked by a vision-language model; both must agree): training only, weight `W_TIER_B`, never in a test metric.
@@ -9,7 +9,7 @@
 
 # %%
 STATUS_ONSET, STATUS_NEG, STATUS_UNKNOWN = "onset", "negative", "unknown"
-RANK = {"human": 3, "dataset": 3, "vlm": 2, "signal": 1, "rule": 1}
+ONSET_RANK = {"human": 3, "dataset": 3, "vlm": 2, "signal": 1, "rule": 1}
 
 
 def step_times(t_end, step_s):
@@ -78,14 +78,68 @@ def read_onset_csv(path, tier="A", source="human"):
     return rows
 
 
+def parse_seconds(x):
+    """3, '3.5', '0:03', '1:02:03', '3 s' -> seconds; None when empty or not a time."""
+    if x is None or (isinstance(x, float) and x != x):
+        return None
+    if hasattr(x, "hour") and hasattr(x, "minute"):                       # a spreadsheet time cell
+        return float(x.hour * 3600 + x.minute * 60 + x.second)
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)((?::\d+(?:\.\d+)?){0,2})\s*(?:s|sec|secs|seconds)?\s*", str(x).lower())
+    if not m:
+        return None
+    v = 0.0
+    for p in (m.group(1) + m.group(2)).split(":"):
+        v = v * 60 + float(p)
+    return v
+
+
+def read_start_times(path):
+    """The team's own sheets: csv or xlsx (every sheet), one column with the video name and one with the start time. Returns (Tier A rows, [problem texts])."""
+    import pandas as pd
+    p = Path(path); probs, rows, seen = [], [], {}
+    sheets = pd.read_excel(p, sheet_name=None) if p.suffix.lower() in (".xlsx", ".xls", ".xlsm") else {p.stem: pd.read_csv(p, encoding="utf-8-sig")}
+    for sh, df in sheets.items():
+        cols = {str(c).strip().lower(): c for c in df.columns}
+        nc = next((c for k, c in cols.items() if any(w in k for w in ("clip", "video", "name", "file"))), None)
+        tc = next((c for k, c in cols.items() if k == "t_e" or any(w in k for w in ("start", "onset", "time", "second"))), None)
+        if nc is None or tc is None or nc == tc:
+            probs.append(f"{p.name}/{sh}: no name + start time columns in {list(df.columns)}"); continue
+        for nm, t in zip(df[nc], df[tc]):
+            if nm is None or nm != nm or not str(nm).strip():
+                continue
+            nm = str(nm).strip(); stem = Path(nm).stem if Path(nm).suffix.lower() in VIDEO_EXT else nm; cid = canonical_clip_id(stem) or stem; T = parse_seconds(t)
+            if T is None:
+                probs.append(f"{p.name}: {nm}: start time not understood ({t!r})")
+            elif cid in seen:
+                if abs(seen[cid] - T) > 1e-6:
+                    probs.append(f"{p.name}: {nm}: listed twice ({seen[cid]:g} s and {T:g} s), the first is kept")
+            else:
+                seen[cid] = T; rows.append(dict(clip_id=cid, T_e=T, tier="A", source="human", confidence=1.0, agree_s=None))
+    return rows, probs
+
+
+def check_onsets(onsets, rows):
+    """Drop start times that cannot be right (at 0 s or past the end of the video). Returns (kept, [problem texts])."""
+    dur = {r["clip_id"]: r.get("duration_s") for r in rows}; kept, probs = {}, []
+    for cid, o in onsets.items():
+        d = dur.get(cid)
+        if cid not in dur:
+            probs.append(f"{cid}: has a start time but no video in this run")
+        elif o["T_e"] <= 0 or (d and o["T_e"] > d + 0.05):
+            probs.append(f"{cid}: start time {o['T_e']:g} s is outside the video ({d} s), not used")
+        else:
+            kept[cid] = o
+    return kept, probs
+
+
 def merge_onsets(*sets):
     """One onset per clip: Tier A beats B; inside a tier human/dataset > vlm > signal. Returns {clip_id: row}."""
     out = {}
     for rows in sets:
         for r in rows:
-            key = (r["tier"] == "A", RANK.get(r["source"], 0), r.get("confidence", 0))
+            key = (r["tier"] == "A", ONSET_RANK.get(r["source"], 0), r.get("confidence", 0))
             old = out.get(r["clip_id"])
-            if old is None or key > (old["tier"] == "A", RANK.get(old["source"], 0), old.get("confidence", 0)):
+            if old is None or key > (old["tier"] == "A", ONSET_RANK.get(old["source"], 0), old.get("confidence", 0)):
                 out[r["clip_id"]] = r
     return out
 
@@ -262,6 +316,15 @@ def _selftest_s4():
     assert lt["n"]["status"] == STATUS_NEG and lt["v1"]["weight"] == 1.0 and lt["v2"]["weight"] == CONFIG["W_TIER_B"] and lt["o"]["status"] == STATUS_UNKNOWN
     cfgA = copy.deepcopy(CONFIG); cfgA["TIERS"]["B"] = False
     assert build_label_table(man, {"v2": B[0]}, cfgA)["v2"]["status"] == STATUS_UNKNOWN, "TIERS.B off drops pseudo-labels"
+    # the team's sheet exactly as it is on the drive, plus bad rows
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "FYP_Annotations.csv"; f.write_text("video name,start time\nAssassination_v4 (1),3\nAssassination_v10,0:02\nCHAIN SNATCHING_v5.mp4,7.5 s\nFighting003_x264.mp4,61\nKidnapping_v5,soon\nAssassination_v10,9\n")
+        rw, pr = read_start_times(f)
+        assert {r["clip_id"]: r["T_e"] for r in rw} == {"Assassination_v4": 3.0, "Assassination_v10": 2.0, "Chain_Snatching_v5": 7.5, "Fighting003_x264": 61.0} and len(pr) == 2, (rw, pr)
+        f.write_text("clip_id,T_e\nStalking_v6,4\n"); assert read_start_times(f)[0][0]["T_e"] == 4.0
+    k, pr = check_onsets({"a": dict(T_e=3.0), "b": dict(T_e=30.0), "z": dict(T_e=1.0)}, [dict(clip_id="a", duration_s=10.0), dict(clip_id="b", duration_s=10.0)])
+    assert set(k) == {"a"} and len(pr) == 2
     # matched negatives
     pos = [dict(clip_id="p1", height=240, fps=30, dataset="x"), dict(clip_id="p2", height=480, fps=60, dataset="x")]
     neg = [dict(clip_id="n1", height=480, fps=60, dataset="x"), dict(clip_id="n2", height=240, fps=30, dataset="x"), dict(clip_id="n3", height=720, fps=25, dataset="y")]
@@ -269,4 +332,4 @@ def _selftest_s4():
     return Ts
 
 _Ts = _selftest_s4()
-print(f"S4 OK  exact y_h / masks / censoring checked; Tier A beats B; change-point found onset at {_Ts:.1f}s (true 12.0); disagreeing VLM rejected")
+print(f"S4 OK  exact y_h / masks / censoring checked; Tier A beats B; change-point found onset at {_Ts:.1f}s (true 12.0); disagreeing VLM rejected; team start-time sheet read, bad rows reported")

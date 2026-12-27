@@ -175,3 +175,26 @@ One-time setup (Drive shortcut, GitHub token secret) is in `colab/README.md`. La
 
 `PROJECT_BRIEF.md` (scope and spec), `STATE.md` (live status), `docs/ARCHITECTURE.md` (design and file formats), `docs/VERIFY_CONTEXT.md` (how to check every output), `docs/VERIFY_M8.md`, `docs/VERIFY_M9.md` (baseline),
 `docs/PHASE1_PLAN.md`, `colab/README.md`, `CLAUDE.md` (instructions for Claude Code), `README.md`.
+
+## 11. Phase II status (2026-12-27)
+
+**No Phase II result exists yet.** The first real run (Colab, 2026-12-21, 1020 clips) finished preprocessing and stopped during tracking. Its settings would not have given a valid result:
+
+| Problem in that run | Effect | Fix (branch `phase2-work`) |
+|---|---|---|
+| Drive folders are named `CHAIN SNATCHING`, the code expected `Chain_Snatching` | 0 ExtrAnom clips counted as violent (139 as "other") | names are matched without case, spaces or `(1)` suffixes |
+| Almost no violent training clip had a start time | nothing to learn a forecast from | `LABEL_SCOPE="known"`: only confirmed start times |
+| The UCF-Crime copy also holds altered versions (`..._x264A.mp4`) of its own videos, test videos included | test clips leak into training | altered copies are left out; near-duplicates of test clips never train |
+| `RANK` was defined twice | merging two start times for one clip failed | renamed `ONSET_RANK` |
+| Results of all runs shared one folder | risk of overwriting | every run writes only to `VAW_results/phase2_known_onsets/`; earlier folders are read only |
+
+**Confirmed start times: 44 violent clips.** 6 ExtrAnom (all Assassination, `FYP_Annotations.csv`) and 38 UCF-Crime (the dataset's official annotation: 23 Shooting, 5 Fighting, 5 Robbery, 3 Assault, 2 Abuse).
+31 of the 44 have at least 10 s of footage before the violence, 36 at least 5 s. Normal clips: 91 ExtrAnom and about 50 UCF-Crime. The Gemini start times for UCF Abuse clips are machine guesses and are not used.
+UCF-Crime annotates only its test videos, so the official split would leave about 4 violent clips to train on. We therefore use 5-fold grouped cross-validation: **not comparable with published UCF-Crime numbers**.
+
+Say when presenting Phase II:
+* 44 violent clips is small: expect wide intervals, and treat the run as a pilot. More start times are the most useful next step.
+* 38 of the 44 are general crime (mostly shootings), not violence against women specifically.
+* ExtrAnom has 6 violent against 91 Normal clips and cannot be scored alone. The fairest number is UCF-Crime violent against UCF-Crime Normal, next to `style_only` and `length_only`.
+
+**The 0.904 AUC** quoted from `classfull` (229 clips: 138 violent, 91 Normal) is classification of whole videos, not forecasting. The style-only baseline scored **0.980** on the same clips, so it is no evidence that behaviour was learned. Always show both numbers together.
