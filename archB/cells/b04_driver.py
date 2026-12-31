@@ -13,7 +13,7 @@ class RunB(Run):
     def stage_memory(self):
         """Slow memory (trained on train states, label-free, must beat copy-last), pair memory (label-free, must beat copy-last), camera PCA + score. Stores H, L, P, cam per video."""
         cfg, M = self.cfg, self.cfg["MEMORY"]; tr, va = self.ids(SPLIT_TRAIN), self.ids(SPLIT_VAL) or self.ids(SPLIT_TRAIN)[-max(len(self.ids(SPLIT_TRAIN)) // 10, 1):]
-        self.mem, rep = stage_slow_memory(self.states, tr, va, cfg, ckpt=str(self.p(f"slowmem_g{self.gen}.pt")), log=self.log); self.save_report(f"slow_memory_g{self.gen}", {k: v for k, v in rep.items() if k != "history"})
+        self.mem, rep = stage_slow_memory(self.states, tr, va, cfg, ckpt=str(self.p(f"slowmem_g{self.gen}.pt")), log=self.log); self.save_report(f"slow_memory_g{self.gen}", {k: v for k, v in rep.items() if k != "history"}); self.save_hist(f"slow_memory_g{self.gen}", rep["history"])
         for v, st in self.states.items(): self.H[v], self.L[v] = encode_slow(self.mem, st["h"], st["valid"])
         # pair memory: collect pair-state sequences from a subset of train videos, train, then summarise every video
         seqs = []; gap = M["pair_gap_steps"]
@@ -42,7 +42,7 @@ class RunB(Run):
         out = discover(d, c, cfg2, F_total, seed=cfg["SEEDS"][0], log=self.log); F = out["F_star"]
         if not F and cfg["SMOKE"] and cfg["RUN"].get("smoke_force_features", 0):
             cnt = collections.Counter(int(f) for r in d for f in r["idx"][r["valid"]].ravel()); F = [f for f, _ in cnt.most_common(cfg["RUN"]["smoke_force_features"])]; out["F_star"] = F; out["cards"] = [dict(feature=f, name=None, earliest_lead_s=float("nan"), reliability=float("nan")) for f in F]; self.log("[slow-discovery] SMOKE ONLY: forced features, plumbing not a result.")
-        self.F_slow = F; self.slow_cards = out["cards"]; self.log(f"[slow-discovery] funnel {out['funnel']} | survivors {len(F)}")
+        self.F_slow = F; self.slow_cards = out["cards"]; self.slow_disc = out; self.log(f"[slow-discovery] funnel {out['funnel']} | survivors {len(F)}")
         if F:
             examples = {c_["feature"]: top_segments(list(self.recs_b.values()), c_["feature"]) for c_ in out["cards"]}; naming_sheet(out["cards"], examples, str(self.p("naming_sheet_slow.csv")))
         else: self.log("[slow-discovery] NO SLOW FEATURE SURVIVED: report it; the early-warning score can still use surprise, speed, camera and pair memory (ablation 'no slow features').")
@@ -54,7 +54,9 @@ class RunB(Run):
     def stage_early(self, seeds=None, overrides=None):
         """Train the early-warning score by MIL ranking (train videos, early stop on val ranking loss), one model per seed."""
         tr, va = self.ids(SPLIT_TRAIN), self.ids(SPLIT_VAL); seeds = seeds or self.cfg["SEEDS"]; self.ewd_tr, self.ewd_va = self._ew_data(tr), self._ew_data(va); self.ew = {}
-        for s in seeds: self.ew[s], _ = train_early(self.ewd_tr, self.cfg, ckpt=str(self.p(f"early_g{self.gen}_s{s}.pt")), seed=s, log=self.log, overrides=overrides, val=self.ewd_va)
+        for s in seeds:
+            self.ew[s], h_ = train_early(self.ewd_tr, self.cfg, ckpt=str(self.p(f"early_g{self.gen}_s{s}.pt")), seed=s, log=self.log, overrides=overrides, val=self.ewd_va)
+            if s == seeds[0]: self.save_hist("early_warning", h_)
         self.model_b = self.ew[seeds[0]]; return self.model_b
     def sustained_records(self, ids, model=None, ablate=None, ewd=None):
         """Records under B's protocol: risk = running minimum over the last sustain_s of sigmoid(score); hours from clip length."""
@@ -105,7 +107,7 @@ class RunB(Run):
             for c in cats:
                 sub = [r for r in te if r["dataset"] == ds and r["category"] == c] + [r for r in te if not r["is_pos"]]
                 if sum(r["is_pos"] for r in sub) >= 1: slices[f"{ds}/{c}"] = dict(lt_metrics(sub, cfgs, "A"), n_pos_all_tiers=int(sum(r["is_pos"] for r in sub)))
-        res["women_slices"] = slices; res["note"] = "leads beyond the supported table are NOT claimed; slices are crime categories (gender is never an input); small counts: read with intervals."; self.save_report("test_b", res)
+        self.test_sets = sets; self.test_ids = ids; self.test_res = res; res["women_slices"] = slices; res["note"] = "leads beyond the supported table are NOT claimed; slices are crime categories (gender is never an input); small counts: read with intervals."; self.save_report("test_b", res)
         self.log(f"[test-b] model LT-AUC (Tier A, full grid) {res['model']['A'].get('lt_auc', float('nan')):.3f}; on supported leads (<= {Ls} s) {res['model']['supported_grid_A'].get('lt_auc', float('nan')):.3f} vs "
                  + ", ".join(f"{k} {res[k]['supported_grid_A'].get('lt_auc', float('nan')):.3f}" for k in sets if k != "model")); return res
     # ---------- cards ----------
@@ -127,14 +129,43 @@ class RunB(Run):
                     with torch.no_grad(): s0 = float(self.model_b(*batch)); drops_top.append(s0 - float(self.model_b(a2, *batch[1:]))); drops_rnd.append(s0 - float(self.model_b(a3, *batch[1:])))
                 sent = f"Early warning: the scene has stayed unusual for {cfg['EARLY']['sustain_s']:.0f} s." + (" Main reasons: " + " and ".join(f"`{r_['name']}` ({r_['contribution_logit']:+.1f})" for r_ in reasons[:3]) + "." if reasons else " No named slow feature drives it.") + " These are the model's reasons, not causes."
                 cards.append(dict(video_id=v, step=int(t), time_s=float(np.asarray(r["times"])[r["valid"]][t]), score=float(risk[t]), state="ALERT", reasons=reasons, other_contributions=other, sentence=sent))
-        dump_json(self.p("cards_b.json"), cards); dele = dict(n=len(drops_top), mean_drop_top=float(np.mean(drops_top)) if drops_top else float("nan"), mean_drop_random=float(np.mean(drops_rnd)) if drops_rnd else float("nan")); dele["passed"] = bool(drops_top and np.mean(drops_top) > np.mean(drops_rnd)); self.save_report("faithfulness_b", dele)
+        dump_json(self.p("cards_b.json"), cards); dele = dict(n=len(drops_top), mean_drop_top=float(np.mean(drops_top)) if drops_top else float("nan"), mean_drop_random=float(np.mean(drops_rnd)) if drops_rnd else float("nan")); dele["passed"] = bool(drops_top and np.mean(drops_top) > np.mean(drops_rnd)); self.explain_cards_b, self.dele_b = cards, dele; self.save_report("faithfulness_b", dele)
         self.log(f"[explain-b] {len(cards)} cards; deletion check (top slow feature vs random): {dele}"); return cards, dele
+
+    # ---------- S17b: results, figures, tables, HTML report ----------
+    def stage_report(self, title=None):
+        """B's report (same engine as A's): prediction metrics on the sustained score, supported-lead table, per-lead recall for supported leads, ablations, cards, per-video folders with the score, WATCH / ALERT state, camera score, surprise and speed."""
+        import pandas as pd
+        if self.test_sets is None: raise RuntimeError("run stage_test_b (and stage_explain_b) first: the report presents the single test pass")
+        cfg, E = self.cfg, self.cfg["EARLY"]; names = load_names(str(self.p("naming_sheet_slow.csv"))); disc = dict(self.slow_disc or {}); disc["cards"] = [dict(c, name=names.get(int(c["feature"]))) for c in (disc.get("cards") or [])]; ids = [v for sp in cfg["REPORT"]["per_video_splits"] for v in self.ids(sp)]
+        allr = {r["video_id"]: r for r in self.sustained_records(ids)}; n = n_sustain(cfg); wt = getattr(self, "tau_watch", None); res = self.test_res
+        def vseries(v):
+            r = allr[v]; st = state_series(r["risk_raw"], self.tau_b, wt if wt is not None else self.tau_b, n); ok = r["valid"]
+            return dict(time_s=np.asarray(r["times"]), valid=ok, lines=[("score (raw)", r["risk_raw"]), (f"sustained {E['sustain_s']:.0f} s", r["risk"])], alert_series=r["risk"], extra=dict(state_0normal_1watch_2alert=st, camera_score=self.cam[v], surprise=self.states[v]["e"], latent_speed=self.states[v]["u"]), split=self._row(v).split, record=self.recs_b[v])
+        tabs = {}; sl = pd.DataFrame([dict(lead_s=a["lead_s"], **{"clips Tier A": a["n_clips"], "supported (Tier A)": a["supported"], "clips Tier B": b["n_clips"], "supported (Tier B)": b["supported"]}) for a, b in zip(res["supported_leads_A"], res["supported_leads_B"])])
+        tabs["supported_leads"] = (sl, f"Supported-lead table: number of test positives with at least L seconds before the onset; a lead is claimed only if it has at least {E['supported_min_clips']} clips (and every shorter lead does). Per-lead recall and the supported-grid Lead-Time AUC use only supported leads.")
+        lr = (res["model"].get("lead_recall_supported") or {})
+        if lr: tabs["lead_recall"] = (pd.DataFrame([{"lead (s)": L, "positives with that lead available": v["n"], "recall (alert at least L s before onset)": fmt(v["recall"])} for L, v in lr.items()]), "Per-lead recall of the model at the validation threshold, supported leads only.")
+        if res.get("ablations"): tabs["ablations"] = (pd.DataFrame([{"variant": k, "Lead-Time AUC (supported leads, Tier A)": fmt(v.get("lt_auc")), "n pos / neg": f"{v.get('n_pos')} / {v.get('n_neg')}"} for k, v in {"full model": res["model"]["supported_grid_A"], **res["ablations"]}.items()]), "Ablations: the early-warning score retrained without the slow features, the pair memory or the camera score (same splits, same protocol).")
+        if getattr(self, "dele_b", None): tabs["deletion_check"] = (pd.DataFrame([self.dele_b]), "Deletion check of the cards: mean score drop when the top slow feature is removed versus a random slow feature.")
+        def f_supported():
+            fig, ax = plt.subplots(figsize=(5.4, 3.4)); ax.bar([str(a["lead_s"]) for a in res["supported_leads_A"]], [a["n_clips"] for a in res["supported_leads_A"]], color=[PALETTE[0] if a["supported"] else PALETTE[6] for a in res["supported_leads_A"]]); ax.axhline(E["supported_min_clips"], color="k", ls="--", lw=1, label=f"minimum {E['supported_min_clips']} clips")
+            ax.set(xlabel="lead (s)", ylabel="test positives (Tier A) with that lead", title="Which leads the data supports"); ax.legend(fontsize=7); return fig
+        def f_leadrecall():
+            fig, ax = plt.subplots(figsize=(5.0, 3.4)); xs = list(lr); ax.bar([str(x) for x in xs], [lr[x]["recall"] if lr[x]["recall"] == lr[x]["recall"] else 0 for x in xs], color=PALETTE[0]); ax.set(xlabel="lead (s)", ylabel="recall", ylim=(0, 1), title="Per-lead recall (supported leads)"); return fig
+        extra_figs = [("supported_leads", "Number of test positive clips that have each lead available; grey bars are not supported and are not claimed.", f_supported)] + ([("lead_recall", "Recall of the model when an alert is required at least L seconds before the onset (supported leads only).", f_leadrecall)] if lr else [])
+        synth = bool(cfg["SMOKE"]) or any(str(p_).endswith(".synth.npz") for p_ in self.df.path)
+        ctx = dict(arch="B", run_name=cfg["RUN_NAME"], cfg=cfg, out_dir=str(self.p("overall")), pv_dir=str(self.p("per_video")), synthetic=synth, test_sets=self.test_sets, K=1, N=1, cooldown=E["cooldown_s"], tau=self.tau_b, val_model=self.val_recs_b, tiers=["A", "B"], step=None, cards=getattr(self, "explain_cards_b", []), faith=None,
+                   discovery=disc, histories=self.hist, audit=self.report.get("audit"), video_ids=ids, video_series=vseries, title=title or f"VAW Phase II, architecture B: results ({cfg['RUN_NAME']})", config_hash=self.cfg_hash, git=git_short(), max_supported_lead=res.get("max_supported_lead_A"), extra_tables=tabs, extra_figs=extra_figs,
+                   notes=["Test videos were used once, after all tuning. Alerts need the score above the threshold for the sustained time; the threshold comes from the false-alarm budget on validation Normal footage.", f"Leads beyond {res.get('max_supported_lead_A')} s are not supported by the test clips and are not claimed (see the supported-lead table).", "Tier A onsets are human / dataset times; Tier B are pseudo onsets, never this model's own surprise."])
+        self.reporter = Reporter(ctx, log=self.log); return self.reporter.run()
 
 def _selftest_b4():
     import tempfile
     cfg = apply_smoke(CONFIG); d = Path(tempfile.mkdtemp()); cfg["DRIVE_ROOT"] = str(d); cfg["RUN_NAME"] = "tb"; cfg["ALERT"]["FAR_PER_HOUR_BUDGET"] = 50.0; cfg["RUN"].update(smoke_force_features=4, gate_rerun=False, ablations=True)
     cfg["TRAIN"].update(epochs=2, steps_per_epoch=8, patience=2, batch=8); cfg["DISCOVERY"]["bootstrap"] = 60; cfg["EVAL"]["BOOTSTRAP"] = 30; cfg["GATE"]["epochs"] = 4; cfg["EARLY"]["steps"] = 40; cfg["MEMORY"]["pair_max_videos"] = 30
-    worlds = make_world(40, seed=79, min_s=18, max_s=26); root = Path(cfg["DRIVE_ROOT"]) / cfg["DATA_DIR"]; write_world(worlds, root); lab = Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / "labels"; lab.mkdir(parents=True, exist_ok=True); shutil.copy2(root / "labels" / "extranom_T.csv", lab / "extranom_T.csv")
+    worlds = make_world(44, seed=79, min_s=18, max_s=26); root = Path(cfg["DRIVE_ROOT"]) / cfg["DATA_DIR"]; write_world(worlds, root); lab = Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / "labels"; lab.mkdir(parents=True, exist_ok=True); shutil.copy2(root / "labels" / "extranom_T.csv", lab / "extranom_T.csv")
+    exw = [w["video_id"] for w in worlds if w["dataset"] == "extranom"]; (Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / cfg["HOLDOUT_LIST"]).write_text("\n".join(exw[:7]), encoding="utf-8")
     R = RunB(cfg, log=lambda *_: None); R.stage_audit(); R.stage_perception(); R.stage_centre(); R.stage_trunk(); R.stage_gate(); R.stage_memory()
     assert len(R.H) == len(R.states) and all(R.H[v].shape == R.states[v]["h"].shape for v in R.H) and all(np.isfinite(R.cam[v]).all() for v in R.cam) and all(R.P[v].shape[0] == len(R.states[v]["h"]) for v in R.P)
     v0 = next(iter(R.H)); assert (R.H[v0][~R.states[v0]["valid"]] == 0).all()
@@ -147,6 +178,7 @@ def _selftest_b4():
     try: R.stage_test_b(); raise AssertionError("the test set may only be touched once")
     except RuntimeError: pass
     cards, dele = R.stage_explain_b(max_cards=5); assert Path(R.p("cards_b.json")).exists() and "passed" in dele
+    global _B4_RUN; _B4_RUN = R
     print("B4 self-test ok: A stages + memory, slow dictionary + discovery, early warning, budgeted threshold (refuses empty budget), test once with supported leads + baselines + ablations, cards with a deletion check")
 
 _selftest_b4()

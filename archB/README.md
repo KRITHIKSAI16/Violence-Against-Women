@@ -27,3 +27,6 @@ Branch `archB` (created from `archA`); the user pushes manually (Claude Code nev
 - Alerts need the score above the threshold for 8 s in a row (Lead-Time AUC is computed on that sustained series, K = N = 1, 30 s cooldown); the threshold comes from the false-alarm budget (`ALERT.FAR_PER_HOUR_BUDGET`, no default).
 - B is compared, under the same protocol, with style-only, length-only, camera-only, Algorithm 1, the hand-feature GBM and A's readout; ablations (no slow features / no pair memory / no camera) with `RUN.ablations`.
 - No extra-GPU cell in B. LoRA is an encoder decision made in A (S20); B uses whichever encoder A's run adopted.
+
+## Results and report
+Same report engine as A (`archA/cells/s17b_report.py`, included in the B notebook), written to `<DRIVE_ROOT>/<RESULTS_DIR>/archB/<RUN_NAME>/` (`overall/`, `per_video/`, `stages/`): see `archA/README.md` for the layout and the metric definitions. B's `RunB.stage_report()` (B5.7) adds the supported-lead table, per-lead recall for supported leads, the ablations and per-video series with the 0 / 1 / 2 normal-watch-alert state. `compare_runs(path_A, path_B)` puts the two architectures' `metrics.json` side by side.

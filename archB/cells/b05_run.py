@@ -65,6 +65,19 @@ if RB is not None:
     cards_b, dele_b = RB.stage_explain_b(); print("deletion check:", dele_b)
 
 # %% [markdown]
+# ### B5.7 Results, figures, tables and the final HTML report
+# **BEFORE RUNNING THIS CELL: B5.6 (THE TEST AND THE CARDS) MUST BE DONE; ALL TUNING MUST BE FINISHED. THE REPORT ONLY PRESENTS THE SINGLE TEST PASS.** Same engine and definitions as A's S18.9, written under `<DRIVE>/<RESULTS_DIR>/archB/<RUN_NAME>/` (a different folder from A): `overall/report.html`, `metrics.json`, `tables/`, `figures/`, `captions.md`, `per_video_summary.csv`, and `per_video/<video_id>/` (`result.json`, `series.csv` with the score, the 0 / 1 / 2 normal-watch-alert state, camera score, surprise and latent speed, and `timeline.png`). B adds the supported-lead table, per-lead recall for supported leads and the ablations. Set `SHOW_REPORT_HTML_B = True` to render the page inline. Compare with A using `compare_runs` (A's S18.10 shows how).
+
+# %%
+SHOW_REPORT_HTML_B = False
+if RB is not None and getattr(RB, "test_sets", None) is not None:
+    metrics_B = RB.stage_report()
+    print("report:", RB.p("overall", "report.html"), "| per-video:", RB.p("per_video"))
+    if SHOW_REPORT_HTML_B and _HTML is not None: _display(_HTML(RB.reporter.html_text))
+else:
+    print("B5.7: run B5.6 first (the report presents the test pass).")
+
+# %% [markdown]
 # ## B6. Hyperparameter search for B (free T4)
 # **BEFORE RUNNING THIS CELL: `HPO["on"]=True` IN S1 AND THE STAGE BEFORE THE ONE YOU TUNE DONE. SET `HPO["stage"]` TO "memory", THEN "slow_sae", THEN "early" (UPSTREAM FIRST; A's STAGES "predictor", "sae", "readout" ARE TUNED IN A'S S19 CELL). NEVER ON THE TEST SET.** Random search with successive halving, resumable (SQLite on Drive), the simplest setting within one standard error of the best. The value of each trial is the metric of **that stage only**: memory = validation forecast loss, slow_sae = 1 - variance explained + dead share, early = validation ranking loss.
 
