@@ -193,7 +193,7 @@ class Run:
         for ds, cats in cfg["WOMEN_SLICES"].items():
             for c in cats:
                 sub = [r for r in te if r["dataset"] == ds and r["category"] == c] + [r for r in te if not r["is_pos"]]
-                if sum(r["is_pos"] for r in sub) >= 1: slices[f"{ds}/{c}"] = dict(n_pos=int(sum(r["is_pos"] for r in sub)), **lt_metrics(sub, cfg, "A"))
+                if sum(r["is_pos"] for r in sub) >= 1: slices[f"{ds}/{c}"] = dict(lt_metrics(sub, cfg, "A"), n_pos_all_tiers=int(sum(r["is_pos"] for r in sub)))
         res["women_slices"] = slices; res["note"] = "slices are report slices by crime category; gender is never an input. Small counts: read with the intervals, not the point values."; self.save_report("test", res); self.log(f"[test] model LT-AUC (Tier A) {res['model']['A'].get('lt_auc', float('nan')):.3f} vs "
             + ", ".join(f"{k} {res[k]['A'].get('lt_auc', float('nan')):.3f}" for k in bl)); return res
     # ---------- S15: explanations ----------
