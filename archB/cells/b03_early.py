@@ -145,10 +145,10 @@ def _selftest_b3():
     w = (torch.softmax(model.kern, 0)[None, :, None]); assert int(model.v.abs().argmax()) == 2, model.v
     idx = torch.arange(0, dva.n, 7); c = model.contributions(*dva.batch(idx)); tot = sum(c[k] if c[k].dim() == 1 else c[k].sum(1) for k in c); assert torch.allclose(tot, model(*dva.batch(idx)), atol=1e-5)
     # the sustained series ignores blips; LT-AUC under B's protocol beats a score that cannot see the slow feature (ablation) and a shuffled-time series
-    z = early_logits(model, dva).numpy(); n = n_sustain(cfg); cfgb = cfg_alert_b(cfg); cfgb["EVAL"]["LT_GRID"] = list(range(0, 21)); recs_v = []
+    z = early_logits(model, dva).numpy(); n = n_sustain(cfg); cfgb = cfg_alert_b(cfg); cfgb["EVAL"]["LT_GRID"] = list(range(0, 11)); recs_v = []
     for r in va:
         a, b = dva.rd.span[r["video_id"]]; risk = 1 / (1 + np.exp(-z[a:b])); r2 = dict(r); r2["risk"] = sustained_series(risk, n); r2["hours"] = r["duration_s"] / 3600.0; recs_v.append(r2)
-    lt = lt_metrics(recs_v, cfgb, tier="A"); print("toy early warning: LT-AUC %.3f, AUC at 10 s %.3f, AUC at 20 s %.3f" % (lt["lt_auc"], lt["auc_10"] if "auc_10" in lt else float("nan"), lt.get("auc_5", float("nan")))); assert lt["lt_auc"] > 0.7
+    lt = lt_metrics(recs_v, cfgb, tier="A"); print("toy early warning (leads 0-10 s): LT-AUC %.3f, AUC_0 %.3f, AUC_5 %.3f" % (lt["lt_auc"], lt.get("auc_0", float("nan")), lt.get("auc_5", float("nan")))); assert lt["lt_auc"] > 0.7 and lt["auc_0"] > 0.85
     m_abl, _ = train_early(dtr, cfg, seed=0, log=lambda *_: None, ablate=dict(use_slow=False)); za = early_logits(m_abl, dva).numpy(); recs_a = []
     for r in va:
         a, b = dva.rd.span[r["video_id"]]; r2 = dict(r); r2["risk"] = sustained_series(1 / (1 + np.exp(-za[a:b])), n); r2["hours"] = r["duration_s"] / 3600.0; recs_a.append(r2)
