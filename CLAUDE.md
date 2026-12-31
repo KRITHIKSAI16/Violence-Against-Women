@@ -54,7 +54,7 @@ python archA/tests/run_sel.py 17                                   # only the se
 - GPU stages (captions, encoders, tracking) are not unit-tested; the logic around them is, with fake encoders / captioner (`tests/class_helpers.py`).
 
 ## Git
-The repo owner authorized Claude Code to commit and push to `origin main` in the owner's sessions (small commits, no force-push). If you are working for another team member, ask your user before pushing. **Exception: branch `colabfullpipeline` is never pushed by Claude Code** (spec section 0); the user pushes it manually.
+The repo owner authorized Claude Code to commit and push to `origin main` in the owner's sessions (small commits, no force-push). If you are working for another team member, ask your user before pushing. **Exception: branches `colabfullpipeline`, `archA` and `archB` are never pushed by Claude Code** (spec section 0); the user pushes them manually.
 
 ## Pitfalls (more in PROJECT_BRIEF.md §8)
 - Windows + git-bash: Python cannot see `/tmp`; heredocs with nested quotes break the shell, so write scripts and files with the editor tools.
