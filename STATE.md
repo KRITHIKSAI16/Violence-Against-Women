@@ -3,7 +3,7 @@
 Live status. `PROJECT_BRIEF.md` = stable scope/spec. `docs/STATUS_REPORT.md` = readable summary with all results and the decisions log (share this with the team).
 `docs/ARCHITECTURE.md` = how it is built and every file format. `docs/VERIFY_CONTEXT.md` = how to check every output.
 
-Last updated: 2026-12-10 (colabfullpipeline added on branch `colabfullpipeline`, not pushed).  Code: everything below is committed and pushed to `origin/main`; `python -m pytest -q` passes (178 tests).
+Last updated: 2026-12-31 (archA / archB notebooks added on branches `archA` / `archB`, not pushed; colabfullpipeline on branch `colabfullpipeline`, not pushed).  Code: everything below is committed and pushed to `origin/main`; `python -m pytest -q` passes (178 tests).
 
 ---
 
@@ -28,6 +28,7 @@ Last updated: 2026-12-10 (colabfullpipeline added on branch `colabfullpipeline`,
 | Phase II (M10–M13) | not started, by design | |
 
 | colabfullpipeline (Phase II) | spec written 2026-12-09; notebook S0-S17 built and self-tested on synthetic worlds (CPU); **GPU / real-data stages never run** | branch `colabfullpipeline`, see `colabfullpipeline/README.md`, `docs/FULL_PIPELINE.md` |
+| archA / archB (Phase II latent-discovery architectures) | notebooks built and self-tested on synthetic worlds (CPU); **GPU / real-data stages never run**; open decisions in `docs/DECISIONS.md` (false-alarm budget, holdout list, namers) | branches `archA` (A: label-free latent learning + 2/5/10 s forecaster, S0-S20) and `archB` (A's trunk + multi-scale memory + early warning); folders `archA/`, `archB/`; spec `docs/PHASE2_SPEC.md` |
 
 ## What to do next (in order)
 

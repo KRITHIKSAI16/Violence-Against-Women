@@ -26,8 +26,8 @@ Laptop sample: 12 clips in `data/sample/<Category>/` (git-ignored; ask the team)
 - Be honest in results: compare every category with Normal; Normal is a different source (style-only AUC 0.99), so never report category rates as accuracy; say when thresholds are tuned in-sample; label heuristics as heuristics
   (cue weights are untuned, the video cut is a heuristic, meters are approximate).
 - Never commit videos, tracks, Drive data, generated outputs (`data/context`, `data/report`, ...) or secrets. Never put the GitHub token in a file or notebook.
-- **Scope of these prohibitions:** they apply to everything outside `colabfullpipeline/`. Inside `colabfullpipeline/` the owners lifted them (decision 2026-12-09) under the safeguards in `docs/FULL_PIPELINE.md` section 'Safeguards' (spec section 12): gender / face-expression / caption / crime-prior blocks are OFF by default, switchable, ablated and fairness-audited; no identity, no re-identification, no stored crops; language models only for Tier B onset proposals and an ablation caption block; area crime statistics only shift a threshold. `colabfullpipeline/` notebook is deliberately self-contained (no `from src...`): an explicit exception to 'notebooks hold only cells'. The rules below ('never show the violent act', never commit data / secrets, do not push) still hold there.
-- Outside that folder: No future prediction (Phase II), no language model in the pipeline (one exception: the optional, switchable Layer B frame captions in `src/classcommon/vlm_caption.py`, ablated in the classify report; use `--no-captions` / `USE_CAPTIONS=False` to turn it off), no identity / gender / age inference, no `src/annotate/` LLM layer.
+- **Scope of these prohibitions:** they apply to everything outside `colabfullpipeline/`, `archA/` and `archB/`. Inside those folders the owners lifted them (decision 2026-12-09) under the safeguards in `docs/FULL_PIPELINE.md` section 'Safeguards' (spec section 12): gender / face-expression / caption / crime-prior blocks are OFF by default, switchable, ablated and fairness-audited; no identity, no re-identification, no stored crops; language models only for Tier B onset proposals and an ablation caption block; area crime statistics only shift a threshold. `colabfullpipeline/` notebook is deliberately self-contained (no `from src...`): an explicit exception to 'notebooks hold only cells'. The rules below ('never show the violent act', never commit data / secrets, do not push) still hold there.
+- Outside those folders: No future prediction (Phase II), no language model in the pipeline (one exception: the optional, switchable Layer B frame captions in `src/classcommon/vlm_caption.py`, ablated in the classify report; use `--no-captions` / `USE_CAPTIONS=False` to turn it off), no identity / gender / age inference, no `src/annotate/` LLM layer.
 - Update `STATE.md` when status or decisions change and `docs/STATUS_REPORT.md` when results change; edit `PROJECT_BRIEF.md` only if scope, dataset or constraints change.
 
 ## colabfullpipeline/ (Phase II notebook; read `colabfullpipeline/README.md` and `SPEC.md`)
@@ -37,6 +37,15 @@ VAW_SMOKE=1 python colabfullpipeline/tests/run_nb.py colabfullpipeline/VAW_full_
 python colabfullpipeline/tests/smoke_test.py data/sample         # nbconvert on the 12 clips (CPU, <10 min)
 ```
 - Branch `colabfullpipeline`; the user pushes manually (do not `git push`). Commit notebook with outputs cleared. Every tunable lives in the `CONFIG` cell; self-tests use synthetic worlds with known answers. Nothing in it is a result until run on real data.
+
+## archA/ and archB/ (Phase II latent-discovery architectures; read `archA/README.md`, `docs/PHASE2_SPEC.md`, `docs/DECISIONS.md`)
+```
+python archA/tools/build_notebook.py                               # cells/s*.py -> VAW_archA.ipynb (archB: concatenates archA/cells + archB/cells -> VAW_archB.ipynb)
+VAW_SMOKE=1 python archA/tests/run_nb.py archA/VAW_archA.ipynb     # every self-test (synthetic worlds, CPU, ~15 min)
+python archA/tests/run_sel.py 17                                   # only the self-tests of the listed sections
+```
+- Branches `archA` and `archB`; the user pushes manually (do not `git push`). Same rules as `colabfullpipeline/`: edit the `.py` cells, every tunable in `CONFIG`, self-tests with known answers, notebooks committed with outputs cleared, nothing is a result until run on real data.
+- Cells that need a rented GPU (LoRA) carry bold "EXTRA GPU NEEDED" markdown and are gated by `LORA_RUN` / `VAW_LORA=1`; never run them on the free T4. `ALERT.FAR_PER_HOUR_BUDGET` has no default: ask the user. The test set is touched once (`Run.stage_test`).
 
 ## Classification pipelines (read `docs/CLASSIFY.md` before touching them)
 - trim = "will violence follow?" (colab2 clips, every clip judged on its last 3 s); full = "is violence in this video?" (whole videos, label = category folder, no start times). Outputs go to `VAW_results/classtrim/` and `VAW_results/classfull/`.
