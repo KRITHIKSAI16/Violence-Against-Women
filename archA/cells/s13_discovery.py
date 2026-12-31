@@ -118,6 +118,7 @@ def discover(disc_recs, conf_recs, cfg, F_total, seed=0, log=print):
     """Steps 1-6. disc_recs/conf_recs: record dicts (see S16 `make_records`). Returns dict(F_star, cards (list), funnel, negative_control_count, per-bin tables)."""
     d = cfg["DISCOVERY"]; edges = -np.arange(d["max_lead_s"], -1e-9, -d["bin_s"]); bins = np.concatenate([edges[::1], [0.0]]) if edges[-1] != 0 else edges; bins = np.sort(np.unique(np.concatenate([np.arange(-d["max_lead_s"], 0, d["bin_s"]), [0.0]])))
     kept = prevalence_filter(disc_recs, F_total, d["min_prevalence"]); col = {int(f): j for j, f in enumerate(kept)}; nF = len(kept); funnel = dict(features=F_total, prevalent=nF)
+    if nF == 0: return dict(F_star=[], cards=[], funnel=funnel, negative_control_count=0, note="no feature is active often enough (DISCOVERY.min_prevalence)")
     onset = lambda r: r["onset"] if r["is_pos"] else None
     pos_bins, ctl = build_units(disc_recs, onset, col, nF, bins, d["control_gap_s"]); funnel["units"] = dict(pos=[len(p["X"]) for p in pos_bins], ctl=len(ctl["X"]))
     if nF == 0 or ctl["X"].shape[0] < 3 or max(funnel["units"]["pos"] + [0]) < 3: return dict(F_star=[], cards=[], funnel=funnel, negative_control_count=0, note="too few units to test anything")

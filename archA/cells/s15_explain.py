@@ -82,7 +82,9 @@ def explain_step(pipe, out, sh, t, cfg, names=None, cards=None, bank=None, tau=N
         card["similar_cases"] = dict(cases=sim, followed_within_10s=hit, of=len(sim))
     cf = {}
     if reasons:
-        j0 = pipe.cols[reasons[0]["feature"]]; a2 = out["W"][t:t + 1].clone(); a2[:, :, j0] = 0; z2 = pipe.readout(a2, e, u); r2 = risks_from_logits(z2, pipe.temps)[0].numpy(); cf["top_feature_removed"] = dict(feature=reasons[0]["feature"], risk_R5=float(r2[1]), delta_R5=float(r2[1] - risk[1]))
+        j0 = pipe.cols[reasons[0]["feature"]]; a2 = out["W"][t:t + 1].clone(); a2[:, :, j0] = 0
+        with torch.no_grad(): z2 = pipe.readout(a2, e, u); r2 = risks_from_logits(z2, pipe.temps)[0].numpy()
+        cf["top_feature_removed"] = dict(feature=reasons[0]["feature"], risk_R5=float(r2[1]), delta_R5=float(r2[1] - risk[1]))
     if with_persons and card["who"].get("people"):
         pe = []
         for p in card["who"]["people"]:

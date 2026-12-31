@@ -55,7 +55,7 @@ CONFIG = dict(
       sae=dict(features=("cat", [1024, 4096, 16384]), k=("cat", [4, 16, 64]), lr=("log", 3e-4, 3e-3)),
       readout=dict(l1=("log", 1e-4, 1e-2), focal_gamma=("float", 0.0, 3.0), tierB_weight=("float", 0.25, 1.0), lr=("log", 1e-4, 1e-2))),
   # ---- run extras (S16): which optional analyses the full run executes ----
-  RUN=dict(discovery=True, baselines=True, ablations=False, explain=True, faithfulness=True, women_slices=True),
+  RUN=dict(gate_rerun=True, smoke_force_features=0, discovery=True, baselines=True, ablations=False, explain=True, faithfulness=True, women_slices=True),
 )
 
 _CHOICES = dict(roi_mode=["roi", "crop"], readout_kind=["additive", "gru"], cal=["temperature", "isotonic"])

@@ -209,7 +209,7 @@ def video_style_features(frames):
 def clip_score_records(recs, scores):
     """Turn clip-level scores into risk series under the common protocol: a constant risk over the whole clip (alert at the first step if the score passes tau)."""
     out = []
-    for r, s in zip(recs, scores): r2 = dict(r); r2["risk"] = np.full(len(r["times"]), float(s)); out.append(r2)
+    for r, s in zip(recs, scores): r2 = dict(r); r2["risk"] = np.full(len(r["times"]), float(s)); r2.setdefault("hours", float(r.get("duration_s", r["times"][-1])) / 3600.0); out.append(r2)
     return out
 
 def fit_clip_baseline(X_tr, y_tr, X_te, kind="logreg"):
