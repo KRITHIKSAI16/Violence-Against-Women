@@ -38,6 +38,7 @@ CONFIG = dict(
   READOUT=dict(kind="additive", l1=1e-3, kernel_steps=12, focal_gamma=2.0, tierB_weight=0.5, category_weights="balanced", plausibility=False,
                plaus_margin=0.2, plaus_coef=0.1, gru_hidden=64, product_terms=0, horizons_s=[2, 5, 10]),
   GUARD=dict(knn=10, raise_per_unit=0.05),
+  ALG1=dict(w_close=1.0, w_closing=1.0, w_obstruct=1.0, d_floor=0.25),   # Algorithm 1 pair score used as the gate / probe baseline (distance, closing speed, obstruction): hand-made on purpose, never a model input
   # ---- training (spec defaults) ----
   TRAIN=dict(lr=3e-4, wd=0.05, warmup=0.05, clip=1.0, batch=64, patience=5, epochs=30, steps_per_epoch=200, amp=True, ckpt_every_s=300),
   # ---- discovery ----

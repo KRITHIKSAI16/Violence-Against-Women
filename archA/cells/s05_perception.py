@@ -119,7 +119,7 @@ def build_step_table(tr, cfg, S=None):
             geo[s, sl, :6] = [cx / W, cy / H, w / H, h / H, v[0], v[1]]; geo[s, sl, 6:40] = np.clip(kp, -1, 2).reshape(-1); geo[s, sl, 40:] = tr["kpc"][f, k]
             prev[i] = (s, np.array([cx / W, cy / H]))
         prev = {i: p for i, p in prev.items() if p[0] == s}
-    return dict(times=times, geo=geo, pid=pid, age=age, frame_idx=fidx)
+    return dict(times=times, geo=geo, pid=pid, age=age, frame_idx=fidx, aspect=float(W) / float(H))
 
 def gate_inputs(table):
     """[S,N,40] plain per-track numbers for the gate: centre, height, velocity, 34 keypoint coords, track age (in 10 s units)."""
