@@ -29,7 +29,7 @@ CONFIG = dict(
   GATE=dict(hidden=64, recall_floor=0.95, audit_rate=0.05, audit_seg_s=8.0, pad_s=10.0, standin_min_tracks=2, trigger_window_s=10.0, epochs=40, lr=2e-3, context_s=8.0),
   # ---- encoder / tokens ----
   ENCODER=dict(order=["internvideo2_1b", "vjepa2", "xclip"], frames=8, size=224, dim=1408, patch=14, fp16=True, roi_mode="roi", crop_margin=0.2, pool_last_blocks=1,
-               LORA=dict(enabled=False, path=None, rank=8, alpha=16, dropout=0.05, blocks=4, lam=1.0, lr=1e-4, steps=2000, targets=["q", "k", "v", "proj"])),
+               LORA=dict(enabled=False, path=None, rank=8, alpha=16, dropout=0.05, blocks=4, lam=1.0, lr=1e-4, steps=2000, targets=["qkv", "q", "k", "v", "proj"], block_pattern=r"blocks\.(\d+)\.")),
   CENTRING=dict(baseline_s=25.0, prior_weight=4.0, use_prior=True),    # causal running mean over the previous baseline_s; prior = mean over TRAIN videos of the same dataset and resolution bucket
   # ---- model ----
   MODEL=dict(d=256, context_steps=12, seq_steps=40, heads=4, dropout=0.1, predictor_layers=2, pair_hidden=256,

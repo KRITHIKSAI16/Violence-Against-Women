@@ -80,7 +80,7 @@ def lora_candidates(model, targets=("qkv", "q", "k", "v", "proj"), blocks=4, blo
 
 def apply_lora(model, cfg_l):
     """Wrap the candidate layers in place (manual wrapper: about 40 lines, as the spec suggests when PEFT cannot wrap the model). Freezes everything else. Returns the list of wrapped names."""
-    names = lora_candidates(model, tuple(cfg_l["targets"]), cfg_l["blocks"])
+    names = lora_candidates(model, tuple(cfg_l["targets"]), cfg_l["blocks"], cfg_l.get("block_pattern", r"blocks\.(\d+)\."))
     for p in model.parameters(): p.requires_grad = False
     for n in names:
         parent = model; parts = n.split(".")

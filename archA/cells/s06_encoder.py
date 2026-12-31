@@ -63,25 +63,35 @@ class VideoEncoder:
         self.m = XCLIPModel.from_pretrained("microsoft/xclip-base-patch16").to(self.dev).eval(); self.fn = "xclip"; self.model_frames = 8; self.g = 14; self.size = 224
 
     def load_adapter(self, path):
-        """Load a LoRA adapter trained in S15 (peft) onto the vision tower; the tokens must then be re-extracted once."""
-        from peft import PeftModel
-        self.m = PeftModel.from_pretrained(self.m, path).eval()
+        """Load a LoRA adapter trained in S18 (the manual wrapper of S16) onto the vision tower; the tokens must then be re-extracted once (S18 says when)."""
+        L = self.cfg["ENCODER"]["LORA"]; apply_lora(self.m, L); st = torch.load(path, map_location="cpu"); r = load_adapter_state(self.m, st); self.m.eval()
+        if self.cfg["ENCODER"]["fp16"] and self.dev == "cuda":
+            for n, p_ in self.m.named_parameters():
+                if n.endswith((".A", ".B")): p_.data = p_.data.float()                              # adapters stay fp32 (spec)
+        return r
 
-    @torch.no_grad()
-    def patch_grid(self, frames):
-        """frames [F,H,W,3] uint8 -> [g,g,D] float32: patch tokens averaged over time. Uses `model_frames` evenly spaced frames."""
+    def _prep(self, frames):
         import cv2
         idx = np.linspace(0, len(frames) - 1, self.model_frames).round().astype(int)
         x = np.stack([cv2.resize(frames[i], (self.size, self.size)) for i in idx]).astype(np.float32) / 255.0
         x = (x - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)
         x = torch.from_numpy(x).permute(3, 0, 1, 2)[None].to(self.dev)                     # [1,C,F,H,W]
-        if self.dev == "cuda" and self.cfg["ENCODER"]["fp16"]: x = x.half()
-        if self.fn == "iv2": tok = self.m(x, None, False)[0]                                # [1, (cls +) F*g*g, D]
-        elif self.fn == "vjepa2": tok = self.m(pixel_values_videos=x.permute(0, 2, 1, 3, 4)).last_hidden_state
-        else: tok = self.m.vision_model(pixel_values=x.permute(0, 2, 1, 3, 4).reshape(-1, 3, self.size, self.size)).last_hidden_state[:, 1:]
+        return x.half() if (self.dev == "cuda" and self.cfg["ENCODER"]["fp16"]) else x
+
+    def grid_t(self, frames, model=None):
+        """Differentiable patch grid [g,g,D] (torch, float32) of `model` (default: the frozen tower). Used by the LoRA student; the frozen path wraps it in no_grad."""
+        m = model or self.m; x = self._prep(frames)
+        if self.fn == "iv2": tok = m(x, None, False)[0]
+        elif self.fn == "vjepa2": tok = m(pixel_values_videos=x.permute(0, 2, 1, 3, 4)).last_hidden_state
+        else: tok = m.vision_model(pixel_values=x.permute(0, 2, 1, 3, 4).reshape(-1, 3, self.size, self.size)).last_hidden_state[:, 1:]
         tok = tok[0].float(); gg = self.g * self.g
         if tok.shape[0] % gg == 1: tok = tok[1:]                                            # drop the class token
-        t = tok.shape[0] // gg; return tok[: t * gg].reshape(t, self.g, self.g, -1).mean(0).cpu().numpy()
+        t = tok.shape[0] // gg; return tok[: t * gg].reshape(t, self.g, self.g, -1).mean(0)
+
+    @torch.no_grad()
+    def patch_grid(self, frames):
+        """frames [F,H,W,3] uint8 -> [g,g,D] float32: patch tokens averaged over time. Uses `model_frames` evenly spaced frames."""
+        return self.grid_t(frames).cpu().numpy()
 
 def make_encoder(cfg):
     """Fake encoder in smoke mode, else the real chain."""
