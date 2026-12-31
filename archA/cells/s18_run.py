@@ -86,6 +86,28 @@ if R is not None:
     if cards: print(cards[0].get("sentence"))
 
 # %% [markdown]
+# ### S18.9 Results, figures, tables and the final HTML report
+# **BEFORE RUNNING THIS CELL: S18.7 (THE TEST) AND S18.8 (THE CARDS) MUST BE DONE; ALL TUNING MUST BE FINISHED. THE REPORT ONLY PRESENTS THE SINGLE TEST PASS, IT DOES NOT TUNE ANYTHING.** It writes, under `<DRIVE>/<RESULTS_DIR>/archA/<RUN_NAME>/`: **`overall/`** (`report.html` = the single-file report with every figure and table, `metrics.json`, `tables/*.csv|.tex|.md`, `figures/*.png|.pdf`, `captions.md`, `per_video_summary.csv`, `config.json`, `environment.json`) and **`per_video/<video_id>/`** (`result.json`, `series.csv`, `timeline.png`) for the splits in `REPORT.per_video_splits` (default validation and test). The tables and figures are also shown below. Set `SHOW_REPORT_HTML = True` to render the whole HTML page inline. Nothing here is a result unless the run used the real data (the report says so on its first line when it did not).
+
+# %%
+SHOW_REPORT_HTML = False
+if R is not None and getattr(R, "test_sets", None) is not None:
+    metrics_A = R.stage_report()
+    print("report:", R.p("overall", "report.html"), "| per-video:", R.p("per_video"))
+    if SHOW_REPORT_HTML and _HTML is not None: _display(_HTML(R.reporter.html_text))
+else:
+    print("S18.9: run S18.7 and S18.8 first (the report presents the test pass).")
+
+# %% [markdown]
+# ### S18.10 Compare A and B (after both runs have produced `overall/metrics.json`)
+# **BEFORE RUNNING THIS CELL: BOTH RUNS FINISHED. SET THE TWO PATHS (THE FOLDERS ARE SEPARATE: `.../archA/<run>/overall/metrics.json` AND `.../archB/<run>/overall/metrics.json`).** One row per architecture, Tier A, model rows only, same metric definitions.
+
+# %%
+PATH_A = None; PATH_B = None      # e.g. f"{CONFIG['DRIVE_ROOT']}/{CONFIG['RESULTS_DIR']}/archA/runA_001/overall/metrics.json"
+if PATH_A and PATH_B and Path(PATH_A).exists() and Path(PATH_B).exists(): cmp_df = compare_runs(PATH_A, PATH_B); print(cmp_df.to_string(index=False))
+else: print("S18.10: set PATH_A and PATH_B to compare the two architectures.")
+
+# %% [markdown]
 # ## S19. Hyperparameter search (free T4 is enough: it works on cached tokens and states)
 # **BEFORE RUNNING THIS CELL: `HPO["on"]=True` IN S1 AND THE TRUNK STAGE ABOVE DONE. TUNE ONE STAGE AT A TIME, UPSTREAM FIRST: SET `HPO["stage"]` TO "predictor", THEN "sae", THEN "readout". NEVER TUNE ON THE TEST SET (THIS CELL DOES NOT TOUCH IT).** Each trial is a short run; the best half are re-run for the full number of epochs; among settings within one standard error of the best the simplest is kept. The study lives in SQLite on Drive, so you can stop and continue. The value of each trial is the metric of **that stage only**: predictor = validation prediction loss, sae = reconstruction error at the chosen k (pick the knee, check dead share), readout = validation loss.
 
