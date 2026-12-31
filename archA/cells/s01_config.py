@@ -26,7 +26,7 @@ CONFIG = dict(
   # ---- perception ----
   MAX_PEOPLE=8, PAIRS_KEPT=4, POSE_WEIGHTS="yolov8n-pose.pt", TRACKER_YAML="configs/bytetrack_vaw.yaml", STITCH=dict(gap_s=2.0, dist_h=1.5),
   # ---- gate ----
-  GATE=dict(hidden=64, recall_floor=0.95, audit_rate=0.05, pad_s=10.0, standin_min_tracks=2, trigger_window_s=10.0, epochs=40, lr=2e-3, context_s=8.0),
+  GATE=dict(hidden=64, recall_floor=0.95, audit_rate=0.05, audit_seg_s=8.0, pad_s=10.0, standin_min_tracks=2, trigger_window_s=10.0, epochs=40, lr=2e-3, context_s=8.0),
   # ---- encoder / tokens ----
   ENCODER=dict(order=["internvideo2_1b", "vjepa2", "xclip"], frames=8, size=224, dim=1408, patch=14, fp16=True, roi_mode="roi", crop_margin=0.2, pool_last_blocks=1,
                LORA=dict(enabled=False, path=None, rank=8, alpha=16, dropout=0.05, blocks=4, lam=1.0, lr=1e-4, steps=2000, targets=["q", "k", "v", "proj"])),
@@ -71,7 +71,7 @@ def apply_smoke(cfg):
     cfg["SAE"].update(features=96, k=4, aux_k=8, dead_after=10, resample_every=20)
     cfg["READOUT"].update(kernel_steps=6, gru_hidden=16)
     cfg["TRAIN"].update(batch=16, epochs=4, steps_per_epoch=25, patience=3)
-    cfg["GATE"].update(hidden=16, epochs=15, pad_s=2.4, context_s=3.2, trigger_window_s=4.0)
+    cfg["GATE"].update(hidden=16, epochs=15, pad_s=2.4, audit_seg_s=2.4, audit_rate=0.15, context_s=3.2, trigger_window_s=4.0)
     cfg["CENTRING"].update(baseline_s=6.4)
     cfg["DISCOVERY"].update(bootstrap=100, max_lead_s=6.0, min_prevalence=0.05, motif_states=4, control_gap_s=6.0, max_features=30)
     cfg["EVAL"].update(BOOTSTRAP=100, LT_GRID=list(range(0, 7)), L_MAX=6, LT_LMAX_SENS=[3, 6])

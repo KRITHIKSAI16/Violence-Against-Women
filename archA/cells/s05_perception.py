@@ -189,7 +189,9 @@ def gate_segments(score, thr, cfg, rng, step_s=None):
     Returns passed [S] bool, audit [S] bool, triggered [S] bool."""
     step_s = step_s or cfg["STEP_S"]; pad = int(round(cfg["GATE"]["pad_s"] / step_s)); trig = np.asarray(score) >= thr; passed = trig.copy()
     for t in np.where(trig)[0]: passed[max(0, t - pad): t + 1] = True
-    audit = (~passed) & (rng.rand(len(score)) < cfg["GATE"]["audit_rate"])
+    seg = max(int(round(cfg["GATE"]["audit_seg_s"] / step_s)), 1); audit = np.zeros(len(score), bool)       # audit = random short SEGMENTS of unflagged video (covering about audit_rate of the steps), so the model gets context there
+    for t in np.where((~passed) & (rng.rand(len(score)) < cfg["GATE"]["audit_rate"] / seg))[0]: audit[t: t + seg] = True
+    audit &= ~passed
     return passed | audit, audit, trig
 
 def gate_onset_recall(score, thr, times, onset_s, window_s):

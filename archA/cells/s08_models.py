@@ -11,6 +11,9 @@
 # **Top-k sparse autoencoder:** `h_t` (d) -> 4,096 features, keep the 16 largest, reconstruct `h_t`; decoder columns normalised; an auxiliary loss revives dead features; healthy: > 90% of features fire, > 90% variance explained, no feature on > 5% of steps.
 
 # %%
+try: torch.backends.mha.set_fastpath_enabled(False)      # the fused eval fast path does not support per-head float masks
+except Exception: pass
+
 def _gru_scan(cell, x, reset):
     """Run a GRUCell over time with hidden-state resets. x [B,T,...,I], reset [B,T,...] bool (True: start from zero at this step). Returns [B,T,...,H]."""
     B, T = x.shape[:2]; lead = x.shape[2:-1]; H = cell.hidden_size; h = x.new_zeros(*([B] + list(lead) + [H])); outs = []
@@ -50,16 +53,21 @@ class EntityEncoder(nn.Module):
         return dict(h=h, person=s, pair=ps, attn=w.squeeze(2).reshape(B, T, self.heads, N + M + 2), pair_valid=valid)
 
 class Predictor(nn.Module):
-    """Causal transformer over the last `context` states (banded causal mask). Predicts K = len(near)+len(coarse) residual targets for the global token and for every person.
-    Input h [B,T,d], person states [B,T,N,d] -> glob_pred [B,T,K,De], per_pred [B,T,N,K,De]."""
-    def __init__(self, d, d_enc, K, layers=2, heads=4, dropout=0.1, context=12, max_len=512):
-        super().__init__(); self.context, self.K, self.d_enc = context, K, d_enc
-        self.pos = nn.Embedding(max_len, d); layer = nn.TransformerEncoderLayer(d, heads, 4 * d, dropout, batch_first=True, norm_first=True); self.enc = nn.TransformerEncoder(layer, layers)
+    """Causal transformer over the last `context` states (banded mask with a learned relative-position bias per head, so any video length works). Predicts K = len(near)+len(coarse) residual targets
+    for the global token and for every person. Input h [B,T,d], person states [B,T,N,d] -> glob_pred [B,T,K,De], per_pred [B,T,N,K,De], z [B,T,d]."""
+    def __init__(self, d, d_enc, K, layers=2, heads=4, dropout=0.1, context=12):
+        super().__init__(); self.context, self.K, self.d_enc, self.heads = context, K, d_enc, heads
+        self.rel = nn.Parameter(torch.zeros(heads, context)); layer = nn.TransformerEncoderLayer(d, heads, 4 * d, dropout, batch_first=True, norm_first=True); self.enc = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
         self.gh = nn.Linear(d, K * d_enc); self.ph = nn.Sequential(nn.Linear(2 * d, d), nn.ReLU(), nn.Linear(d, K * d_enc))
     def mask(self, T, dev):
-        i = torch.arange(T, device=dev); delta = i[:, None] - i[None, :]; return (delta < 0) | (delta >= self.context)              # True = blocked
+        """Boolean block mask [T,T] (True = blocked): future steps and steps older than `context`."""
+        i = torch.arange(T, device=dev); delta = i[:, None] - i[None, :]; return (delta < 0) | (delta >= self.context)
+    def bias_mask(self, B, T, dev):
+        blocked = self.mask(T, dev); delta = (torch.arange(T, device=dev)[:, None] - torch.arange(T, device=dev)[None, :]).clamp(0, self.context - 1)
+        bias = self.rel[:, delta]                                                                  # [heads,T,T]
+        m = torch.where(blocked.unsqueeze(0), torch.full_like(bias, float("-inf")), bias); return m.unsqueeze(0).expand(B, -1, -1, -1).reshape(B * self.heads, T, T)
     def forward(self, h, person):
-        B, T, d = h.shape; z = self.enc(h + self.pos(torch.arange(T, device=h.device))[None], mask=self.mask(T, h.device)); N = person.shape[2]
+        B, T, d = h.shape; z = self.enc(h, mask=self.bias_mask(B, T, h.device)); N = person.shape[2]
         gp = self.gh(z).reshape(B, T, self.K, self.d_enc); pp = self.ph(torch.cat([z.unsqueeze(2).expand(-1, -1, N, -1), person], -1)).reshape(B, T, N, self.K, self.d_enc)
         return gp, pp, z
 
@@ -178,6 +186,7 @@ def _selftest_s8():
     assert torch.allclose(gp[:, :8], gp2[:, :8], atol=1e-5) and torch.allclose(pp[:, :8], pp2[:, :8], atol=1e-5), "predictor must be causal"
     # the predictor's banded mask: position t cannot see steps older than `context`
     pm = pred.mask(10, "cpu"); assert (not pm[9, 9]) and (not pm[9, 4]) and pm[9, 3] and pm[3, 5]
+    with torch.no_grad(): assert pred(torch.randn(1, 700, d), torch.randn(1, 700, N, d))[0].shape == (1, 700, K, De), "any video length works"
     # per-track GRU resets when the id changes: a new id at step 5 in slot 0 -> state equals a fresh start
     b3 = {k: (v.clone() if torch.is_tensor(v) else v) for k, v in b.items()}; b3["pid"][:, 5:, 0] = 99
     with torch.no_grad(): o3 = enc(b3)
