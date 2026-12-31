@@ -38,6 +38,17 @@ Branch `archA`; the user pushes manually (Claude Code never pushes it).
 | S17 | `Run`: one method per stage, Drive caching, test-once guard | |
 | S18-S20 | the real run cell by cell, HPO, encoder tests and **LoRA (extra GPU, marked in bold)** | |
 
+## Results, report and where everything is stored
+Everything lands on Drive under `<DRIVE_ROOT>/<RESULTS_DIR>/archA/<RUN_NAME>/` (architecture B uses `.../archB/<RUN_NAME>/`; the two never share a folder):
+```
+stages/<stage>.json        output of every stage (audit, stage 1, SAE health, gate, discovery, readout, threshold, test, faithfulness)
+report.json, histories.json, manifest.csv, naming_sheet.csv, cards.json, human_check.csv, config.json
+tokens/, centred_g*/, *.pt    per-video token caches and checkpoints (resumable)
+per_video/<video_id>/      result.json (outcome, alerts, lead, cards), series.csv (R2/R5/R10, alert series, surprise, speed, guard), timeline.png
+overall/                   report.html (single file, images embedded), metrics.json, tables/*.csv|.tex|.md, figures/*.png|.pdf, captions.md, per_video_summary.csv
+```
+`Run.stage_report()` (S18.9) builds `overall/` and `per_video/` from the single test pass and shows the tables and figures in the notebook. It reports, on the same clips and protocol for the model and every baseline: clip-level **ROC AUC, PR AUC, Lead-Time AUC** (with bootstrap 95% intervals), **precision, recall, F1, accuracy, balanced accuracy, false alarms per hour, mean lead** at the false-alarm-budget threshold (plus the validation-F1-optimal threshold as a supplementary row), step-level metrics and calibration for the 2 / 5 / 10 s horizons, per-category and women-focused slices, the discovery funnel and feature heatmap, explanation cards, the faithfulness tests, training curves, the data audit and the full configuration. The report states on its first line when it was produced on synthetic data.
+
 ## Things to know before the first real run
 - `ALERT.FAR_PER_HOUR_BUDGET` is empty on purpose; `stage_threshold` refuses to run without it.
 - `holdout_clips.txt` (ExtrAnom test clips): if missing, `stage_audit` writes a seeded 15% list and warns. Replace it with the team's list before training.
