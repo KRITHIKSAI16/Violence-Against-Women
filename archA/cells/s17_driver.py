@@ -25,15 +25,16 @@ def _stable_parity(x): return int(hashlib.md5(str(x).encode()).hexdigest(), 16) 
 class Run:
     """State and stages of architecture A. `Run(cfg).stage_audit(); .stage_perception(); ...` (see S18). `source_root` = folder with the dataset folders (default DRIVE_ROOT/DATA_DIR)."""
     def __init__(self, cfg, source_root=None, results_root=None, log=print):
-        validate_config(cfg); self.cfg, self.log = cfg, log; self.root = Path(results_root or (Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / cfg["RUN_NAME"])); self.root.mkdir(parents=True, exist_ok=True)
+        validate_config(cfg); self.cfg, self.log = cfg, log; self.root = Path(results_root or (Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / f"arch{cfg['ARCH']}" / cfg["RUN_NAME"])); self.root.mkdir(parents=True, exist_ok=True)
         self.src = Path(source_root or (Path(cfg["DRIVE_ROOT"]) / cfg["DATA_DIR"])); self.df = None; self.enc = None; self.tabs, self.hand, self.style = {}, {}, {}; self.store = None; self.states = {}; self.codes = {}; self.recs = {}
-        self.gen = 0; self.sae = None; self.pred = None; self.encm = None; self.gate = None; self.disc = None; self.report = {}; self.test_touched = False; self.pipe = None; self.readouts = {}; self.cfg_hash = config_hash(cfg)
+        self.gen = 0; self.sae = None; self.pred = None; self.encm = None; self.gate = None; self.disc = None; self.report = {}; self.test_touched = False; self.pipe = None; self.readouts = {}; self.cfg_hash = config_hash(cfg); self.hist = {}; self.test_sets = None; self.explain_cards = []; self.faith = {}
         dump_json(self.root / "config.json", cfg); log(f"[run] {cfg['RUN_NAME']} (arch {cfg['ARCH']}) -> {self.root} | config hash {self.cfg_hash}")
     # ---------- helpers ----------
     def p(self, *a): return self.root.joinpath(*a)
     def ids(self, split): return [v for v in self.df[self.df.split == split].video_id if v in self.store.paths] if self.store is not None else list(self.df[self.df.split == split].video_id)
     def _row(self, vid): return self.df.set_index("video_id").loc[vid]
-    def save_report(self, key, obj): self.report[key] = obj; dump_json(self.p("report.json"), self.report)
+    def save_report(self, key, obj): self.report[key] = obj; dump_json(self.p("report.json"), self.report); dump_json(self.p("stages", f"{key}.json"), obj)       # one file per stage output, plus the aggregate
+    def save_hist(self, key, hist): self.hist[key] = hist; dump_json(self.p("histories.json"), self.hist)
     # ---------- S3: audit ----------
     def stage_audit(self):
         """Manifest, splits, onsets, duplicates, resolution; the VIRAT recommendation if Normal is thin. Nothing here touches a model."""
@@ -93,7 +94,7 @@ class Run:
     def stage_trunk(self, overrides=None, sae_overrides=None):
         """Label-free. Stage 1 (predictor, checkpointed), states for every video, stage 2 (sparse dictionary, checkpointed), codes. Returns the stage-1 report (must beat copy-last and camera-average, else stop and look)."""
         cfg = self.cfg; tr_ids, va_ids = self.ids(SPLIT_TRAIN), self.ids(SPLIT_VAL) or self.ids(SPLIT_TRAIN)[-max(len(self.ids(SPLIT_TRAIN)) // 10, 1):]
-        self.encm, self.pred, rep = stage1_latent(self.store, tr_ids, va_ids, cfg, ckpt=str(self.p(f"stage1_g{self.gen}.pt")), log=self.log, overrides=overrides); self.save_report(f"stage1_g{self.gen}", {k: v for k, v in rep.items() if k != "history"})
+        self.encm, self.pred, rep = stage1_latent(self.store, tr_ids, va_ids, cfg, ckpt=str(self.p(f"stage1_g{self.gen}.pt")), log=self.log, overrides=overrides); self.save_report(f"stage1_g{self.gen}", {k: v for k, v in rep.items() if k != "history"}); self.save_hist(f"stage1_g{self.gen}", rep["history"])
         self.encm.eval(); self.pred.eval(); self.states = {}
         for v in self.store.ids():
             st = encode_video_states(self.encm, self.pred, self.store.get(v), cfg); self.states[v] = {k: st[k] for k in ("h", "e", "u", "eperson", "valid")}
@@ -149,7 +150,9 @@ class Run:
         cw = dict(zip(tr, category_weights([self.recs[v]["category"] for v in tr], R["category_weights"]))); w = {v: float(cw[v]) * (R["tierB_weight"] if self.recs[v]["tier"] == "B" else 1.0) for v in tr}
         A, e, u, y = self._readout_arrays(tr + va); self.rd_tr = ReadoutData([self.recs[v] for v in tr], A, e, u, cfg, y, w); self.rd_va = ReadoutData([self.recs[v] for v in va], A, e, u, cfg, y, {v: 1.0 for v in va}); self.A_by = A
         normals = self.rd_tr.A[(self.rd_tr.m.sum(1) > 0) & (self.rd_tr.y.sum(1) == 0)]; self.readouts = {}
-        for s in seeds: self.readouts[s], hist = train_readout(self.rd_tr, self.rd_va, cfg, seed=s, ckpt=str(self.p(f"readout_g{self.gen}_s{s}.pt")), log=self.log, overrides=overrides, normal_pool=normals.numpy() if len(normals) else None)
+        for s in seeds:
+            self.readouts[s], hist = train_readout(self.rd_tr, self.rd_va, cfg, seed=s, ckpt=str(self.p(f"readout_g{self.gen}_s{s}.pt")), log=self.log, overrides=overrides, normal_pool=normals.numpy() if len(normals) else None)
+            if s == seeds[0]: self.save_hist(f"readout_g{self.gen}", hist)
         self.gru, _ = train_readout(self.rd_tr, self.rd_va, cfg, kind="gru", seed=seeds[0], ckpt=str(self.p(f"gru_g{self.gen}.pt")), log=self.log)
         z = readout_logits(self.readouts[seeds[0]], self.rd_va).numpy(); T = fit_temperatures(z, self.rd_va.y.numpy(), self.rd_va.m.numpy()); self.temps = T
         hv = torch.tensor(np.concatenate([self.states[v]["h"][self.states[v]["valid"]] for v in tr])).to(DEVICE); hn = [self.states[v]["h"][self.states[v]["valid"]] for v in va if self.recs[v]["category"] == "Normal"]
@@ -194,7 +197,7 @@ class Run:
             for c in cats:
                 sub = [r for r in te if r["dataset"] == ds and r["category"] == c] + [r for r in te if not r["is_pos"]]
                 if sum(r["is_pos"] for r in sub) >= 1: slices[f"{ds}/{c}"] = dict(lt_metrics(sub, cfg, "A"), n_pos_all_tiers=int(sum(r["is_pos"] for r in sub)))
-        res["women_slices"] = slices; res["note"] = "slices are report slices by crime category; gender is never an input. Small counts: read with the intervals, not the point values."; self.save_report("test", res); self.log(f"[test] model LT-AUC (Tier A) {res['model']['A'].get('lt_auc', float('nan')):.3f} vs "
+        self.test_sets = sets; self.test_ids = ids; res["women_slices"] = slices; res["note"] = "slices are report slices by crime category; gender is never an input. Small counts: read with the intervals, not the point values."; self.save_report("test", res); self.log(f"[test] model LT-AUC (Tier A) {res['model']['A'].get('lt_auc', float('nan')):.3f} vs "
             + ", ".join(f"{k} {res[k]['A'].get('lt_auc', float('nan')):.3f}" for k in bl)); return res
     # ---------- S15: explanations ----------
     def stage_explain(self, max_cards=100):
@@ -211,13 +214,37 @@ class Run:
         if W is not None and len(pos) >= 5:
             di = deletion_insertion(self.pipe.readout, W, self.rd_va.e[pos], self.rd_va.u[pos], 1, temps=self.pipe.temps); rz = randomisation_check(self.pipe.readout, W, self.rd_va.e[pos], self.rd_va.u[pos]); st = stability_across_seeds(list(self.readouts.values()), W, self.rd_va.e[pos], self.rd_va.u[pos])
             pt = person_test(self.pipe, {v: self.store.get(v) for v in ids}, alerts[:60], cfg); rep = faithfulness_report(di, rz, st, pt, coverage_share(cards)); human_check_sheet(cards, str(self.p("human_check.csv")), cfg["EXPLAIN"]["n_human_check"])
-        self.save_report("faithfulness", rep); self.log(f"[explain] {len(cards)} cards -> {self.p('cards.json')}; faithfulness: " + (str({k: v.get("passed", v) if isinstance(v, dict) else v for k, v in rep.items()}) if rep else "not enough validation positives")); return cards, rep
+        self.explain_cards, self.faith = cards, rep; self.save_report("faithfulness", rep); self.log(f"[explain] {len(cards)} cards -> {self.p('cards.json')}; faithfulness: " + (str({k: v.get("passed", v) if isinstance(v, dict) else v for k, v in rep.items()}) if rep else "not enough validation positives")); return cards, rep
+
+    # ---------- S17b: results, figures, tables, HTML report ----------
+    def video_series(self, v):
+        """Series of one video for the report (cached): R2 / R5 / R10, the alert series (max over horizons minus the guard raise), surprise, latent speed, guard score."""
+        cache = self.__dict__.setdefault("_vs", {})
+        if v not in cache:
+            sh = self.store.get(v); o = self.pipe.run(sh); a = self.pipe.alert_series(o); ok = o["valid"]
+            cache[v] = dict(time_s=sh["times"], valid=ok, lines=[(f"R{h}", o["risk"][:, i]) for i, h in enumerate(self.cfg["READOUT"]["horizons_s"])], alert_series=np.where(ok, a, 0.0), extra=dict(surprise=o["e"], latent_speed=o["u"], guard=o["g"]), split=self._row(v).split, record=self.recs[v], risk_h=o["risk"])
+        return cache[v]
+    def stage_report(self, title=None):
+        """Everything a paper needs, from the single test pass: tables, figures, per-video folders, report.html. Call after stage_test and stage_explain."""
+        if self.test_sets is None: raise RuntimeError("run stage_test (and stage_explain) first: the report presents the single test pass")
+        cfg = self.cfg; names = load_names(str(self.p("naming_sheet.csv"))); disc = dict(self.disc or {}); disc["cards"] = [dict(c, name=names.get(int(c["feature"]))) for c in (disc.get("cards") or [])]; ids = [v for sp in cfg["REPORT"]["per_video_splits"] for v in self.ids(sp)]
+        P, Y, Mk = [], [], []
+        for v in self.test_ids:
+            s_ = self.video_series(v); y, m = step_labels(self.recs[v], cfg); ok = s_["valid"]; P.append(s_["risk_h"][ok]); Y.append(y[ok]); Mk.append(m[ok])
+        step = dict(horizons=cfg["READOUT"]["horizons_s"], p=np.concatenate(P) if P else np.zeros((0, 3)), y=np.concatenate(Y) if Y else np.zeros((0, 3)), m=np.concatenate(Mk) if Mk else np.zeros((0, 3)))
+        synth = bool(cfg["SMOKE"]) or any(str(p_).endswith(".synth.npz") for p_ in self.df.path)
+        ctx = dict(arch="A", run_name=cfg["RUN_NAME"], cfg=cfg, out_dir=str(self.p("overall")), pv_dir=str(self.p("per_video")), synthetic=synth, test_sets=self.test_sets, K=cfg["ALERT"]["K"], N=cfg["ALERT"]["N"], cooldown=cfg["ALERT"]["cooldown_s"], tau=self.tau, val_model=self.val_eval, tiers=["A", "B"], step=step,
+                   cards=self.explain_cards, faith=self.faith, discovery=disc, histories=self.hist, audit=self.report.get("audit"), video_ids=ids, video_series=self.video_series, title=title or f"VAW Phase II, architecture A: results ({cfg['RUN_NAME']})", config_hash=self.cfg_hash, git=git_short(),
+                   notes=["Test videos were used once, after all tuning; the alert threshold comes from the false-alarm budget on validation Normal footage.", "Tier A onsets are human / dataset times; Tier B are pseudo onsets (a language model and a change point, never this model's own surprise)."])
+        self.reporter = Reporter(ctx, log=self.log); return self.reporter.run()
 
 def _selftest_s17():
     import tempfile
     cfg = apply_smoke(CONFIG); d = Path(tempfile.mkdtemp()); cfg["DRIVE_ROOT"] = str(d); cfg["RUN_NAME"] = "t"; cfg["ALERT"]["FAR_PER_HOUR_BUDGET"] = 20.0; cfg["RUN"].update(smoke_force_features=6, gate_rerun=True)
     cfg["TRAIN"].update(epochs=2, steps_per_epoch=8, patience=2); cfg["DISCOVERY"]["bootstrap"] = 60; cfg["EVAL"]["BOOTSTRAP"] = 30; cfg["EXPLAIN"]["n_human_check"] = 4; cfg["GATE"]["epochs"] = 6
-    worlds = make_world(36, seed=77, min_s=18, max_s=26); root = Path(cfg["DRIVE_ROOT"]) / cfg["DATA_DIR"]; write_world(worlds, root); lab = Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / "labels"; lab.mkdir(parents=True, exist_ok=True); shutil.copy2(root / "labels" / "extranom_T.csv", lab / "extranom_T.csv"); R = Run(cfg, log=print)
+    worlds = make_world(36, seed=77, min_s=18, max_s=26); root = Path(cfg["DRIVE_ROOT"]) / cfg["DATA_DIR"]; write_world(worlds, root); lab = Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / "labels"; lab.mkdir(parents=True, exist_ok=True); shutil.copy2(root / "labels" / "extranom_T.csv", lab / "extranom_T.csv")
+    exw = [w["video_id"] for w in worlds if w["dataset"] == "extranom"]; (Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / cfg["HOLDOUT_LIST"]).write_text("\n".join(exw[:6]), encoding="utf-8")          # a test split with both positives and negatives
+    R = Run(cfg, log=print)
     R.stage_audit(); assert len(R.df) == 36 and set(R.df.split) >= {"train", "val", "test"}, R.df.split.value_counts()
     R.stage_perception(); n_tok = len(R.raw_paths); assert n_tok == 36; t0 = time.time(); R.stage_perception(); assert time.time() - t0 < 30, "a second call must reuse every cached video"
     R.stage_centre(); R.stage_trunk(); R.stage_gate(); assert R.gen in (0, 1) and R.sae is not None
@@ -231,6 +258,7 @@ def _selftest_s17():
     try: R.stage_test(); raise AssertionError("the test set may only be touched once")
     except RuntimeError: pass
     R.stage_test(force=True); cards, rep = R.stage_explain(max_cards=5); assert Path(R.p("report.json")).exists() and Path(R.p("cards.json")).exists()
+    global _S17_RUN; _S17_RUN = R                                                                  # S17b's self-test builds the report from this run
     # resume: a new Run object on the same folder reuses the cached tokens and checkpoints
     R2 = Run(cfg, log=lambda *_: None); R2.stage_audit(); t0 = time.time(); R2.stage_perception(); assert time.time() - t0 < 30 and len(R2.raw_paths) == 36
     print("S17 self-test ok: audit, perception (cached), centring, trunk, gate (+rerun), discovery, readout, threshold (refuses empty budget), test (once), baselines, explanations; a second Run resumes from Drive")
