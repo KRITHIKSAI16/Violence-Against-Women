@@ -55,6 +55,8 @@ CONFIG = dict(
       sae=dict(features=("cat", [1024, 4096, 16384]), k=("cat", [4, 16, 64]), lr=("log", 3e-4, 3e-3)),
       readout=dict(l1=("log", 1e-4, 1e-2), focal_gamma=("float", 0.0, 3.0), tierB_weight=("float", 0.25, 1.0), lr=("log", 1e-4, 1e-2))),
   # ---- run extras (S16): which optional analyses the full run executes ----
+  # ---- report (S17b): what is written to <results>/arch<A|B>/<run>/overall and per_video ----
+  REPORT=dict(per_video=True, per_video_splits=["val", "test"], n_examples=3, dpi=150, formats=["png", "pdf"], ci_boot=500, top_cards=8, show=True),
   RUN=dict(gate_rerun=True, smoke_force_features=0, discovery=True, baselines=True, ablations=False, explain=True, faithfulness=True, women_slices=True),
 )
 
