@@ -60,8 +60,11 @@ def scan_videos(cfg, data_root):
     """List (dataset, path, category) for every enabled dataset. ExtrAnom: category folders directly in data_root; UCF: data_root/ucf_crime/**; VIRAT: data_root/virat/** (all Normal)."""
     data_root = Path(data_root); rows = []
     if cfg["DATASETS"]["extranom"]:
-        for c in EXTRANOM_CLASSES:
-            for p in sorted((data_root / c).rglob("*")) if (data_root / c).exists() else []:
+        key = lambda s: "".join(ch for ch in s.lower() if ch.isalnum())          # Drive has "CHAIN SNATCHING" for Chain_Snatching
+        names = {key(c): c for c in EXTRANOM_CLASSES}
+        for d in sorted(data_root.iterdir()) if data_root.is_dir() else []:
+            c = names.get(key(d.name))
+            for p in sorted(d.rglob("*")) if c and d.is_dir() else []:
                 if p.is_file() and _is_video(p):
                     rows.append(("extranom", str(p), c))
     if cfg["DATASETS"]["ucf_crime"] and (data_root / "ucf_crime").exists():
@@ -73,6 +76,13 @@ def scan_videos(cfg, data_root):
             if p.is_file() and _is_video(p):
                 rows.append(("virat", str(p), "Normal"))
     return rows
+
+def make_holdout(rows, seed=0, frac=0.15):
+    """ExtrAnom test clips from scan_videos rows: a seeded `frac` of EVERY category (at least 1), so no class is missing from the test split."""
+    rng = np.random.RandomState(seed); by_cat = collections.defaultdict(list)
+    for ds, p, c in rows:
+        if ds == "extranom": by_cat[c].append(Path(p).name.split(".")[0])
+    return sorted(str(v) for c in sorted(by_cat) for v in rng.choice(sorted(by_cat[c]), size=max(int(round(frac * len(by_cat[c]))), 1), replace=False))
 
 def _file_fingerprint(path):
     """size + md5 of the first 64 KB: identical files (re-uploads) share it."""
@@ -242,6 +252,12 @@ def _selftest_s3():
     res = Path(cfg["DRIVE_ROOT"]) / cfg["RESULTS_DIR"] / "labels"; res.mkdir(parents=True, exist_ok=True)
     shutil.copy2(root / "labels" / "extranom_T.csv", res / "extranom_T.csv")
     df = build_manifest(cfg, root); check_no_leakage(df)
+    alt = Path(tempfile.mkdtemp(prefix="vaw_s3_"))
+    for folder in ("CHAIN SNATCHING", "HARASSMENT", "other"): (alt / folder).mkdir(); (alt / folder / "a.mp4").write_bytes(b"0")
+    assert sorted(r[2] for r in scan_videos(cfg, alt)) == ["Chain_Snatching", "Harassment"], "folder names must match regardless of case and separator"
+    rows = [("extranom", f"{c}_v{i}.mp4", c) for c, n in (("Harassment", 40), ("Stalking", 3)) for i in range(n)] + [("ucf_crime", "u.mp4", "Abuse")]
+    h = make_holdout(rows, seed=0)
+    assert sum(v.startswith("Harassment") for v in h) == 6 and sum(v.startswith("Stalking") for v in h) == 1 and len(h) == 7 and h == make_holdout(rows[::-1], seed=0), "holdout: 15% per category, independent of file order"
     assert set(MANIFEST_COLS) == set(df.columns) and len(df) == 18
     ex = df[(df.dataset == "extranom") & df.is_positive]
     assert ex.has_onset.all() and (ex.onset_tier == "A").all(), "ExtrAnom Tier A onsets must be read from the CSV"

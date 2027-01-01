@@ -16,7 +16,7 @@ Answers given by the project owner (session of 2026-12-31) and what follows from
 
 ## Open items (need a person)
 1. **`ALERT.FAR_PER_HOUR_BUDGET`**: false alarms per hour, per camera. No default; the threshold stage refuses to run without it.
-2. **ExtrAnom holdout list** (`holdout_clips.txt`): the notebook writes a seeded 15% list if none exists; replace it with the team's list before the first training run.
+2. **ExtrAnom holdout list** (`holdout_clips.txt`): DECIDED 2027-01-01, there is no team list. The notebook writes a seeded 15% of each category on the first audit and reuses that file; do not edit it after the first training run.
 3. **Feature namers**: two people, blind to statistics, for the naming sheet (and two raters for the 50-alert human check).
 4. **Tier B onsets** (`labels/tierB_onsets.csv`) for UCF categories without human onsets; never derived from this model's surprise.
 5. **Review II date and reviewers** (the design document says March 2027).

@@ -51,7 +51,7 @@ overall/                   report.html (single file, images embedded), metrics.j
 
 ## Things to know before the first real run
 - `ALERT.FAR_PER_HOUR_BUDGET` is empty on purpose; `stage_threshold` refuses to run without it.
-- `holdout_clips.txt` (ExtrAnom test clips): if missing, `stage_audit` writes a seeded 15% list and warns. Replace it with the team's list before training.
+- `holdout_clips.txt` (ExtrAnom test clips): if missing or empty, `stage_audit` writes a seeded 15% of each category and reuses that file from then on.
 - ExtrAnom clips are short. The audit prints the supported leads; centring leans on the train-mean prior for clips shorter than `CENTRING.baseline_s`; leads that few clips support are not claimed.
 - Normal footage: if the audit says it is thin, turn on `DATASETS["virat"]` (third source: the style probe and cross-source test are then mandatory).
 - The gate is about 57 k parameters here (the design says about 100 k). It cannot compute pairwise relations (pooled embeddings); the pair head carries that part.

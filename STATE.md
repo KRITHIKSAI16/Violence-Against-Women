@@ -28,7 +28,7 @@ Last updated: 2026-12-31 (archA / archB notebooks added on branches `archA` / `a
 | Phase II (M10–M13) | not started, by design | |
 
 | colabfullpipeline (Phase II) | spec written 2026-12-09; notebook S0-S17 built and self-tested on synthetic worlds (CPU); **GPU / real-data stages never run** | branch `colabfullpipeline`, see `colabfullpipeline/README.md`, `docs/FULL_PIPELINE.md` |
-| archA / archB (Phase II latent-discovery architectures) | notebooks built and self-tested on synthetic worlds (CPU); **GPU / real-data stages never run**; open decisions in `docs/DECISIONS.md` (false-alarm budget, holdout list, namers) | branches `archA` (A: label-free latent learning + 2/5/10 s forecaster, S0-S20) and `archB` (A's trunk + multi-scale memory + early warning); folders `archA/`, `archB/`; spec `docs/PHASE2_SPEC.md` |
+| archA / archB (Phase II latent-discovery architectures) | notebooks built and self-tested on synthetic worlds (CPU); **GPU / real-data stages never run**; open decisions in `docs/DECISIONS.md` (false-alarm budget, namers; ExtrAnom holdout is the notebook's seeded per-category 15%) | branches `archA` (A: label-free latent learning + 2/5/10 s forecaster, S0-S20) and `archB` (A's trunk + multi-scale memory + early warning); folders `archA/`, `archB/`; spec `docs/PHASE2_SPEC.md` |
 
 ## What to do next (in order)
 

@@ -42,10 +42,11 @@ class Run:
         for pth in (self.src / "ucf_crime" / cfg["UCF_TEST_LIST"], self.src / cfg["UCF_TEST_LIST"]):
             if pth.exists(): test_names = [Path(l.split()[0]).name for l in pth.read_text(encoding="utf-8").splitlines() if l.strip()]; break
         hp = res / cfg["HOLDOUT_LIST"]
-        if hp.exists(): hold = [l.strip() for l in hp.read_text(encoding="utf-8").splitlines() if l.strip()]
-        else:                                                                                           # no list given: a fixed, seeded 15% of the ExtrAnom clips, written down so it never changes
-            ex = sorted(r[1] for r in scan_videos(cfg, self.src) if r[0] == "extranom"); rng = np.random.RandomState(cfg["SEEDS"][0]); ex = [Path(p_).name.split(".")[0] for p_ in ex]; hold = sorted(rng.choice(ex, size=max(int(round(0.15 * len(ex))), 1), replace=False).tolist()) if ex else []
-            hp.parent.mkdir(parents=True, exist_ok=True); hp.write_text("\n".join(hold), encoding="utf-8"); self.log(f"[audit] WARNING: {cfg['HOLDOUT_LIST']} did not exist: wrote a seeded 15% ExtrAnom holdout ({len(hold)} clips) to {hp}. Replace it with the team's list BEFORE the first training run.")
+        hold = [l.strip() for l in hp.read_text(encoding="utf-8").splitlines() if l.strip()] if hp.exists() else []
+        if not hold and cfg["DATASETS"]["extranom"]:          # no list on disk: a fixed, seeded 15% of each ExtrAnom category, written down so it never changes
+            hold = make_holdout(scan_videos(cfg, self.src), seed=cfg["SEEDS"][0])
+            if not hold: raise RuntimeError(f"no ExtrAnom videos under {self.src}: expected category folders such as Harassment or CHAIN SNATCHING. Fix DRIVE_ROOT/DATA_DIR or set DATASETS['extranom']=False.")
+            hp.parent.mkdir(parents=True, exist_ok=True); hp.write_text("\n".join(hold), encoding="utf-8"); self.log(f"[audit] {cfg['HOLDOUT_LIST']} was missing or empty: wrote a seeded 15%-per-category ExtrAnom holdout ({len(hold)} clips) to {hp}. Keep this file unchanged from now on.")
         if not test_names: self.log(f"[audit] WARNING: UCF test list {cfg['UCF_TEST_LIST']} not found: UCF videos get a grouped random train/val split and NO official test set.")
         df = build_manifest(cfg, self.src, test_names=test_names, holdout_ids=hold, results_root=self.root); df, split_confirm = maybe_split_confirm(df, self.cfg, self.cfg["SEEDS"][0]); self.df = df; check_no_leakage(df); a = audit_manifest(df, self.cfg); df.to_csv(self.p("manifest.csv"), index=False); self.save_report("audit", a)
         self.log(f"[audit] {len(df)} videos | splits {df.split.value_counts().to_dict()} | Tier A onsets {int(((df.onset_tier == 'A')).sum())}, Tier B {int(((df.onset_tier == 'B')).sum())}"); return a
